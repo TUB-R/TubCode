@@ -16,7 +16,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class SelectedFile(val uri: Uri, val name: String)
+data class SelectedFile(
+    val uri: Uri,
+    val name: String,
+    val softExcluded: Boolean = false,
+    val defaultSoftExcluded: Boolean = false
+)
 
 data class CustomPrompt(
     val id: String,
@@ -43,9 +48,20 @@ data class AppSettings(
     val selectedCustomPromptId: String = "",
     val androidAppMode: Boolean = false,
     val preferredMode: String = "GENERAL",
-    val configPlatform: String = "GODOT"
+    val configPlatform: String = "GODOT",
+    val fileTreePreviewMode: String = "ON"
 )
 
+
+data class FileTreeItem(
+    val name: String,
+    val relativePath: String,
+    val isDir: Boolean,
+    val size: Long,
+    val uri: android.net.Uri? = null,
+    val children: MutableList<FileTreeItem> = mutableListOf(),
+    val childrenLoaded: Boolean = true
+)
 
 data class ExportResult(
     val fileName: String, val filePath: String, val charCount: Int,
@@ -62,7 +78,8 @@ data class PendingBinaryConfirm(
     val binaryFiles: List<String>,
     val sourceUri: android.net.Uri? = null,
     val sourceFiles: List<SelectedFile>? = null,
-    val promptMode: String = "NONE"
+    val promptMode: String = "NONE",
+    val preparedRoot: SourceMergeUtils.FileNode? = null
 )
 
 data class ImportResult(
@@ -94,6 +111,21 @@ class MainViewModel : ViewModel() {
     val historyList = MutableStateFlow<List<ExportResult>>(emptyList())
     val pendingMultiFiles = MutableStateFlow<List<SelectedFile>>(emptyList())
     val isLoading = MutableStateFlow(false)
+    val globalPhase = MutableStateFlow("")
+    val globalDetail = MutableStateFlow("")
+    val globalProgress = MutableStateFlow(0 to 0)
+
+    private fun setProgress(phase: String, detail: String = "", current: Int = 0, total: Int = 0) {
+        globalPhase.value = phase
+        globalDetail.value = detail
+        globalProgress.value = current to total
+    }
+
+    private fun clearProgress() {
+        globalPhase.value = ""
+        globalDetail.value = ""
+        globalProgress.value = 0 to 0
+    }
 
     val errorMessage = MutableSharedFlow<String>()
     val showPermissionError = MutableSharedFlow<Unit>()
@@ -102,8 +134,11 @@ class MainViewModel : ViewModel() {
     private var preImportHistory: List<ExportResult>? = null
     private var isImportDeferred: Boolean = false
 
+    private lateinit var appContext: Context
+
     fun init(context: Context) {
         if (::prefs.isInitialized) return
+        appContext = context.applicationContext
         prefs = context.getSharedPreferences("TUB_GD_SETTINGS", Context.MODE_PRIVATE)
         historyFile = File(context.filesDir, "history.json")
 
@@ -141,12 +176,13 @@ class MainViewModel : ViewModel() {
             selectedCustomPromptId = prefs.getString("selectedCustomPromptId", "") ?: "",
             androidAppMode = prefs.getBoolean("androidAppMode", false),
             preferredMode = prefs.getString("preferredMode", "GENERAL") ?: "GENERAL",
-            configPlatform = prefs.getString("configPlatform", "GODOT") ?: "GODOT"
+            configPlatform = prefs.getString("configPlatform", "GODOT") ?: "GODOT",
+            fileTreePreviewMode = prefs.getString("fileTreePreviewMode", "ON") ?: "ON"
         )
         loadHistory()
     }
 
-            fun updateSettings(update: (AppSettings) -> AppSettings) {
+    fun updateSettings(update: (AppSettings) -> AppSettings) {
         val newSettings = update(settings.value).let { s ->
             if (s.androidAppMode && s.hardExcludeRules.intersect(ANDROID_HARD_EXCLUDE_RULES).isEmpty()) {
                 s.copy(androidAppMode = false)
@@ -176,15 +212,247 @@ class MainViewModel : ViewModel() {
                 putBoolean("androidAppMode", newSettings.androidAppMode)
                 putString("preferredMode", newSettings.preferredMode)
                 putString("configPlatform", newSettings.configPlatform)
+                putString("fileTreePreviewMode", newSettings.fileTreePreviewMode)
                 apply()
             }
         }
     }
 
+    val previewTree = MutableStateFlow<FileTreeItem?>(null)
+    val previewProjectName = MutableStateFlow("")
+    val showPreviewAskDialog = MutableStateFlow(false)
+    val previewExporting = MutableStateFlow(false)
+    val previewProgress = MutableStateFlow(0 to 0)
+    val previewExpandLoading = MutableStateFlow<String?>(null)
+    private var pendingTempSoft: Set<String> = emptySet()
+    private var pendingTempHard: Set<String> = emptySet()
+    private var pendingForceInclude: Set<String> = emptySet()
+    private var previewExportActive: Boolean = false
+    private var previewUri: Uri? = null
+    private var previewIgnorePrompt: Boolean = false
+    // 只在一次预览会话内有效（previewUri != null 时）。
+    // 进入预览扫描弹窗时用户点「强制提取」会设 true；
+    // 离开预览会话必须重置：cancelPreview / startPreviewScan 开头 /
+    // generateFromTreeUri 非预览路径 / doGenerateFromTreeUri finally。
+    private var previewSessionForceIncludeBinary: Boolean = false
+
     fun generateFromTreeUri(context: Context, uri: Uri, ignorePrompt: Boolean = false) {
+        val cfg = settings.value
+        // 非预览路径（DIR_ONLY / PROJECT_CONFIG / OFF / ASK）不继承上次预览会话的强制提取状态
+        previewSessionForceIncludeBinary = false
+        if (cfg.exportMode != "FULL_EXPORT") {
+            doGenerateFromTreeUri(context, uri, ignorePrompt, emptySet(), emptySet())
+            return
+        }
+        when (cfg.fileTreePreviewMode) {
+            "OFF" -> doGenerateFromTreeUri(context, uri, ignorePrompt, emptySet(), emptySet())
+            "ASK" -> {
+                previewUri = uri
+                previewIgnorePrompt = ignorePrompt
+                showPreviewAskDialog.value = true
+            }
+            else -> startPreviewScan(context, uri, ignorePrompt)
+        }
+    }
+
+    fun onPreviewAskSkip(context: Context) {
+        showPreviewAskDialog.value = false
+        val uri = previewUri ?: return
+        doGenerateFromTreeUri(context, uri, previewIgnorePrompt, emptySet(), emptySet())
+        previewUri = null
+    }
+
+    fun onPreviewAskConfirm(context: Context) {
+        showPreviewAskDialog.value = false
+        val uri = previewUri ?: return
+        startPreviewScan(context, uri, previewIgnorePrompt)
+        previewUri = null
+    }
+
+    private fun startPreviewScan(context: Context, uri: Uri, ignorePrompt: Boolean) {
+        isLoading.value = true
+        previewSessionForceIncludeBinary = false
+        previewExportActive = false
+        previewProgress.value = 0 to 0
+        pendingTempSoft = emptySet()
+        pendingTempHard = emptySet()
+        setProgress("正在读取根目录", "准备扫描项目第一层结构")
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cfg = settings.value
+                setProgress("正在读取根目录", "正在扫描项目第一层...")
+                val result = SourceMergeUtils.scanStructureLazy(
+                    context, uri, cfg.softExcludeRules, cfg.hardExcludeRules
+                )
+                if (result == null) {
+                    errorMessage.emit("无法读取该文件夹")
+                    return@launch
+                }
+                previewUri = uri
+                previewIgnorePrompt = ignorePrompt
+                if (result.binaryFiles.isNotEmpty()) {
+                    setProgress("正在检测二进制文件", "发现 ${result.binaryFiles.size} 个疑似二进制文件")
+                    pendingBinaryConfirm.value = PendingBinaryConfirm(
+                        sourceType = "preview_scan",
+                        folderName = result.tree.name,
+                        content = "",
+                        godotVersion = "",
+                        binaryFiles = result.binaryFiles,
+                        sourceUri = uri,
+                        promptMode = cfg.promptMode
+                    )
+                } else {
+                    previewTree.value = result.tree
+                    previewProjectName.value = result.tree.name
+                    previewExporting.value = false
+                    currentScreen.value = "file_tree_preview"
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                errorMessage.emit("读取结构失败: ${e.message}")
+            } finally {
+                isLoading.value = false
+                previewExporting.value = false
+                clearProgress()
+            }
+        }
+    }
+
+    fun confirmPreview(context: Context, tempSoft: Set<String>, tempHard: Set<String>, forceInclude: Set<String> = emptySet()) {
+        val uri = previewUri ?: return
+        val ignore = previewIgnorePrompt
+        pendingTempSoft = tempSoft
+        pendingTempHard = tempHard
+        pendingForceInclude = forceInclude
+        previewExportActive = true
+        previewProgress.value = 0 to 0
+        previewExporting.value = true
+        doGenerateFromTreeUri(context, uri, ignore, tempSoft, tempHard, forceInclude)
+    }
+
+    private suspend fun mergeFromPrepared(
+        context: Context,
+        pending: PendingBinaryConfirm,
+        forceIncludeBinary: Boolean
+    ) {
+        val preparedRoot = pending.preparedRoot ?: return
+        val cfg = settings.value
+        val selectedPrompt = cfg.customPrompts.find { it.id == cfg.selectedCustomPromptId }
+        setProgress("正在合并文件", "使用已完成扫描的结果直接合并...")
+        val scanResult = SourceMergeUtils.mergePreparedScan(
+            context, preparedRoot, cfg.format, cfg.exportMode, pending.promptMode, cfg.reasoningLevel,
+            cfg.softExcludeRules, cfg.hardExcludeRules, cfg.maxFileSizeKb, cfg.showGlobalFileSize,
+            customPromptContent = selectedPrompt?.content ?: "",
+            customPromptTitle = selectedPrompt?.title ?: "",
+            planMode = cfg.planMode,
+            forceIncludeBinary = forceIncludeBinary,
+            configPlatform = cfg.configPlatform,
+            temporarySoftExcludes = pendingTempSoft,
+            temporaryHardExcludes = pendingTempHard,
+            onMergeProgress = { current, total ->
+                setProgress("正在合并文件", globalDetail.value, current, total)
+                if (previewExportActive) previewProgress.value = current to total
+            },
+            onFileStart = { currentFile ->
+                setProgress("正在合并文件", currentFile,
+                    globalProgress.value.first, globalProgress.value.second)
+            },
+            forceIncludePaths = pendingForceInclude
+        )
+        val saved = saveResult(context, pending.folderName, scanResult.content, pending.godotVersion)
+        if (saved && pending.sourceType == "multi") {
+            clearPendingMultiFiles()
+        }
+    }
+
+    fun cancelPreview() {
+        previewTree.value = null
+        previewProjectName.value = ""
+        previewExporting.value = false
+        previewUri = null
+        previewIgnorePrompt = false
+        previewSessionForceIncludeBinary = false
+        previewExportActive = false
+        previewProgress.value = 0 to 0
+        previewExpandLoading.value = null
+        pendingTempSoft = emptySet()
+        pendingTempHard = emptySet()
+        pendingForceInclude = emptySet()
+        currentScreen.value = "home"
+    }
+
+    fun expandPreviewNode(relPath: String) {
+        val root = previewTree.value ?: return
+        val node = findNodeByPath(root, relPath) ?: return
+        if (!node.isDir || node.childrenLoaded) return
+        if (previewExpandLoading.value == relPath) return
+        val rootUri = previewUri ?: return
+        if (!::appContext.isInitialized) return
+
+        previewExpandLoading.value = relPath
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cfg = settings.value
+                val result = SourceMergeUtils.scanChildrenOf(
+                    appContext, rootUri, node.relativePath, cfg.softExcludeRules, cfg.hardExcludeRules
+                )
+                if (result == null) {
+                    errorMessage.emit("无法读取该目录")
+                    return@launch
+                }
+                val (children, _) = result
+                val newRoot = updateNodeInTree(root, relPath) {
+                    it.copy(children = children.toMutableList(), childrenLoaded = true)
+                }
+                previewTree.value = newRoot
+            } catch (e: Exception) {
+                e.printStackTrace()
+                errorMessage.emit("展开失败: ${e.message}")
+            } finally {
+                previewExpandLoading.value = null
+            }
+        }
+    }
+
+    private fun findNodeByPath(node: FileTreeItem, path: String): FileTreeItem? {
+        if (node.relativePath == path) return node
+        for (c in node.children) {
+            val found = findNodeByPath(c, path)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun updateNodeInTree(
+        root: FileTreeItem,
+        targetPath: String,
+        transform: (FileTreeItem) -> FileTreeItem
+    ): FileTreeItem {
+        if (root.relativePath == targetPath) return transform(root)
+        if (root.children.isEmpty()) return root
+        var changed = false
+        val newChildren = root.children.map { child ->
+            if (targetPath == child.relativePath || targetPath.startsWith("${child.relativePath}/")) {
+                val updated = updateNodeInTree(child, targetPath, transform)
+                if (updated !== child) {
+                    changed = true
+                    updated
+                } else child
+            } else child
+        }
+        return if (changed) root.copy(children = newChildren.toMutableList()) else root
+    }
+
+    private fun doGenerateFromTreeUri(
+        context: Context, uri: Uri, ignorePrompt: Boolean,
+        tempSoft: Set<String>, tempHard: Set<String>,
+        forceInclude: Set<String> = emptySet(),
+        forceBinary: Boolean = false
+    ) {
         isLoading.value = true
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                setProgress("正在准备", "正在读取项目根目录...")
                 val cfg = settings.value
                 val effectivePromptMode = if (ignorePrompt) "NONE" else cfg.promptMode
                 val selectedPrompt = cfg.customPrompts.find { it.id == cfg.selectedCustomPromptId }
@@ -195,18 +463,34 @@ class MainViewModel : ViewModel() {
                     customPromptContent = selectedPrompt?.content ?: "",
                     customPromptTitle = selectedPrompt?.title ?: "",
                     planMode = cfg.planMode,
-                    configPlatform = cfg.configPlatform
+                    configPlatform = cfg.configPlatform,
+                    temporarySoftExcludes = tempSoft,
+                    temporaryHardExcludes = tempHard,
+                    forceIncludePaths = forceInclude,
+                    forceIncludeBinary = forceBinary || previewSessionForceIncludeBinary,
+                    onScanProgress = { current, total, currentFile ->
+                        setProgress("正在扫描文件", currentFile, current, total)
+                        if (previewExportActive) previewProgress.value = current to total
+                    },
+                    onMergeProgress = { current, total ->
+                        setProgress("正在合并文件", globalDetail.value, current, total)
+                        if (previewExportActive) previewProgress.value = current to total
+                    },
+                    onFileStart = { currentFile ->
+                        setProgress("正在合并文件", currentFile,
+                            globalProgress.value.first, globalProgress.value.second)
+                    }
                 )
                 val rootDoc = DocumentFile.fromTreeUri(context, uri)
                 val folderName = rootDoc?.name ?: "Project"
-                
-                // 判断是否为 Godot 模式，如果不是，强行将版本号设为空，避免后续误报
-                val isGodot = effectivePromptMode == "GENERAL" || 
-                              effectivePromptMode == "ADVANCED" || 
+
+                val isGodot = effectivePromptMode == "GENERAL" ||
+                              effectivePromptMode == "ADVANCED" ||
                               effectivePromptMode == "TUB_GD"
                 val finalVersion = if (isGodot) scanResult.godotVersion else ""
 
                 if (scanResult.binaryFiles.isNotEmpty()) {
+                    setProgress("正在检测二进制文件", "发现 ${scanResult.binaryFiles.size} 个疑似二进制文件")
                     pendingBinaryConfirm.value = PendingBinaryConfirm(
                         sourceType = "tree",
                         folderName = folderName,
@@ -214,16 +498,29 @@ class MainViewModel : ViewModel() {
                         godotVersion = finalVersion,
                         binaryFiles = scanResult.binaryFiles,
                         sourceUri = uri,
-                        promptMode = effectivePromptMode
+                        promptMode = effectivePromptMode,
+                        preparedRoot = scanResult.preparedRoot
                     )
                 } else {
-                    saveResult(context, folderName, scanResult.content, finalVersion)
+                    val saved = saveResult(context, folderName, scanResult.content, finalVersion)
+                    if (saved) {
+                        previewTree.value = null
+                        previewProjectName.value = ""
+                        previewProgress.value = 0 to 0
+                        previewExportActive = false
+                        pendingTempSoft = emptySet()
+                        pendingTempHard = emptySet()
+                        pendingForceInclude = emptySet()
+                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 errorMessage.emit("扫描失败: ${e.message ?: "请检查是否授予了文件访问权限"}")
             } finally {
                 isLoading.value = false
+                previewExporting.value = false
+                previewSessionForceIncludeBinary = false
+                clearProgress()
             }
         }
     }
@@ -237,12 +534,32 @@ class MainViewModel : ViewModel() {
                     if (nameIdx != -1) name = cursor.getString(nameIdx)
                 }
             }
-            val file = SelectedFile(uri, name)
+            val ext = name.substringAfterLast(".").lowercase()
+            val cfg = settings.value
+            val defaultSoft = cfg.softExcludeRules.contains(".$ext")
+                || cfg.softExcludeRules.contains(ext)
+                || SourceMergeUtils.DEFAULT_SOFT_EXTS.contains(".$ext")
+                || SourceMergeUtils.DEFAULT_SOFT_EXTS.contains(ext)
+            val file = SelectedFile(
+                uri = uri,
+                name = name,
+                softExcluded = defaultSoft,
+                defaultSoftExcluded = defaultSoft
+            )
             val list = pendingMultiFiles.value.toMutableList()
             if (list.none { it.uri == uri }) {
                 list.add(file)
                 pendingMultiFiles.value = list
             }
+        }
+    }
+
+    fun toggleMultiFileSoftExcluded(file: SelectedFile) {
+        val list = pendingMultiFiles.value.toMutableList()
+        val idx = list.indexOfFirst { it.uri == file.uri }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(softExcluded = !list[idx].softExcluded)
+            pendingMultiFiles.value = list
         }
     }
 
@@ -264,13 +581,19 @@ class MainViewModel : ViewModel() {
 
     fun generateFromMultipleFiles(context: Context, files: List<SelectedFile>) {
         isLoading.value = true
+        setProgress("正在准备合并", "共 ${files.size} 个文件待合并")
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val cfg = settings.value
                 val scanResult = SourceMergeUtils.processMultipleFiles(
-                    context, files, cfg.format, cfg.softExcludeRules, cfg.hardExcludeRules, cfg.maxFileSizeKb, cfg.showGlobalFileSize
+                    context, files, cfg.format, cfg.softExcludeRules, cfg.hardExcludeRules,
+                    cfg.maxFileSizeKb, cfg.showGlobalFileSize,
+                    onProgress = { current, total, currentFile ->
+                        setProgress("正在合并文件", currentFile, current, total)
+                    }
                 )
                 if (scanResult.binaryFiles.isNotEmpty()) {
+                    setProgress("正在检测二进制文件", "发现 ${scanResult.binaryFiles.size} 个疑似二进制文件")
                     pendingBinaryConfirm.value = PendingBinaryConfirm(
                         sourceType = "multi",
                         folderName = "MultiFiles",
@@ -288,61 +611,75 @@ class MainViewModel : ViewModel() {
                 errorMessage.emit("合并失败: ${e.message}")
             } finally {
                 isLoading.value = false
+                clearProgress()
             }
         }
     }
 
-    private fun saveResult(context: Context, baseName: String, text: String, godotVersion: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val cfg = settings.value
-                val pathStr = if (cfg.outputPath == "APP_INTERNAL_STORAGE") {
-                    context.getExternalFilesDir(null)?.absolutePath ?: context.filesDir.absolutePath
-                } else {
-                    cfg.outputPath
-                }
-                
-                val outDir = File(pathStr)
-                if (!outDir.exists()) {
-                    val created = outDir.mkdirs()
-                    if (!created && !outDir.exists()) {
-                        throw Exception("无法创建输出目录")
-                    }
-                }
-                val ext = if (cfg.format == "MARKDOWN") "md" else cfg.format.lowercase()
-                val outFile = File(outDir, "${baseName}_source.$ext")
-                // 写入 UTF-8 BOM，确保 Windows/部分安卓编辑器不乱码
-                outFile.writeText("\uFEFF$text")
-
-                val newResult = ExportResult(
-                    fileName = outFile.name, filePath = outDir.absolutePath,
-                    charCount = text.length, tokenCount = text.length / 4,
-                    lineCount = text.lines().size, fullText = text, godotVersion = godotVersion
-                )
-                result.value = newResult
-                addHistory(newResult)
-                currentScreen.value = "result"
-            } catch (e: Exception) {
-                e.printStackTrace()
-                showPermissionError.emit(Unit)
+    private suspend fun saveResult(context: Context, baseName: String, text: String, godotVersion: String): Boolean {
+        return try {
+            setProgress("正在准备保存", "正在准备创建输出目录...")
+            val cfg = settings.value
+            val pathStr = if (cfg.outputPath == "APP_INTERNAL_STORAGE") {
+                context.getExternalFilesDir(null)?.absolutePath ?: context.filesDir.absolutePath
+            } else {
+                cfg.outputPath
             }
+            val outDir = File(pathStr)
+            if (!outDir.exists()) {
+                val created = outDir.mkdirs()
+                if (!created && !outDir.exists()) {
+                    throw Exception("无法创建输出目录")
+                }
+            }
+            val ext = if (cfg.format == "MARKDOWN") "md" else cfg.format.lowercase()
+            val outFile = File(outDir, "${baseName}_source.$ext")
+            outFile.writeText("\uFEFF$text")
+
+            val newResult = ExportResult(
+                fileName = outFile.name, filePath = outDir.absolutePath,
+                charCount = text.length, tokenCount = SourceMergeUtils.estimateTokens(text),
+                lineCount = text.lines().size, fullText = text, godotVersion = godotVersion
+            )
+            result.value = newResult
+            addHistory(newResult)
+            currentScreen.value = "result"
+            true
+        } catch (e: SecurityException) {
+            e.printStackTrace()
+            showPermissionError.emit(Unit)
+            false
+        } catch (e: Exception) {
+            e.printStackTrace()
+            val msg = e.message ?: "未知错误"
+            val friendly = when {
+                msg.contains("ENAMETOOLONG", ignoreCase = true) || msg.contains("File name too long", ignoreCase = true) ->
+                    "文件名过长，请缩短项目名后重试"
+                msg.contains("No space left", ignoreCase = true) || msg.contains("ENOSPC", ignoreCase = true) ->
+                    "磁盘空间不足，请清理后重试"
+                msg.contains("Read-only", ignoreCase = true) || msg.contains("EROFS", ignoreCase = true) ->
+                    "目标目录为只读，请更换导出路径"
+                msg.contains("Permission denied", ignoreCase = true) || msg.contains("EACCES", ignoreCase = true) ->
+                    "写入被系统拒绝，可能缺少存储权限，可前往「修复」页面切换为应用内部存储"
+                else -> "写入失败：$msg"
+            }
+            errorMessage.emit(friendly)
+            false
         }
     }
 
-    private fun addHistory(item: ExportResult) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val list = historyList.value.toMutableList()
-                list.add(0, item)
-                val maxHistory = settings.value.maxHistoryCount.coerceAtLeast(1)
-                while (list.size > maxHistory) {
-                    list.removeAt(list.size - 1)
-                }
-                historyList.value = list
-                saveHistoryToDisk(list)
-            } catch (e: Exception) {
-                e.printStackTrace()
+    private suspend fun addHistory(item: ExportResult) {
+        try {
+            val list = historyList.value.toMutableList()
+            list.add(0, item)
+            val maxHistory = settings.value.maxHistoryCount.coerceAtLeast(1)
+            while (list.size > maxHistory) {
+                list.removeAt(list.size - 1)
             }
+            historyList.value = list
+            saveHistoryToDisk(list)
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -396,10 +733,10 @@ class MainViewModel : ViewModel() {
     fun clearHistory(onResult: (String) -> Unit) {
         val currentHistory = historyList.value
         var deletedInternalCount = 0
-        
+
         currentHistory.forEach { item ->
             val isInternal = item.filePath.contains("Android/data") || item.filePath == "APP_INTERNAL_STORAGE"
-            
+
             if (isInternal) {
                 try {
                     val file = File(item.filePath, item.fileName)
@@ -412,10 +749,10 @@ class MainViewModel : ViewModel() {
                 }
             }
         }
-        
+
         historyList.value = emptyList()
         if (historyFile.exists()) historyFile.delete()
-        
+
         if (deletedInternalCount > 0) {
             onResult("已清空历史，并同步清理了 $deletedInternalCount 个内部原文件")
         } else {
@@ -456,6 +793,7 @@ class MainViewModel : ViewModel() {
                     put("androidAppMode", s.androidAppMode)
                     put("preferredMode", s.preferredMode)
                     put("configPlatform", s.configPlatform)
+                    put("fileTreePreviewMode", s.fileTreePreviewMode)
                 }
                 val historyJson = JSONArray()
                 historyList.value.forEach { item ->
@@ -479,7 +817,6 @@ class MainViewModel : ViewModel() {
                     put("history", historyJson)
                 }
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    // 写入 UTF-8 BOM，防止部分编辑器误判为 GBK 导致乱码
                     val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
                     out.write(bom)
                     out.write(root.toString(2).toByteArray(Charsets.UTF_8))
@@ -557,7 +894,6 @@ class MainViewModel : ViewModel() {
                 var historySuccessCount = 0
                 var historyTotalCount = 0
 
-                // 检测根级未知属性
                 val knownRootKeys = setOf("app", "appVersion", "version", "exportTime", "settings", "history")
                 val unknownRoot = root.keys().asSequence().filter { it !in knownRootKeys }.toList()
                 if (unknownRoot.isNotEmpty()) {
@@ -566,21 +902,19 @@ class MainViewModel : ViewModel() {
 
                 val sJson = root.optJSONObject("settings")
                 if (sJson != null) {
-                    settingsTotalCount = 19
-                    // 检测 settings 级未知属性
+                    settingsTotalCount = 20
                     val knownSettingsKeys = setOf(
                         "themeMode", "outputPath", "format", "exportMode", "promptMode",
                         "reasoningLevel", "customPromptPath", "softExcludeRules", "hardExcludeRules",
                         "maxFileSizeKb", "maxHistoryCount", "showGlobalFileSize", "planMode",
                         "onboardingCompleted", "customPrompts", "selectedCustomPromptId",
-                        "androidAppMode", "preferredMode", "configPlatform"
+                        "androidAppMode", "preferredMode", "configPlatform", "fileTreePreviewMode"
                     )
                     val unknownSettings = sJson.keys().asSequence().filter { it !in knownSettingsKeys }.toList()
                     if (unknownSettings.isNotEmpty()) {
                         warningItems.add("设置中发现 ${unknownSettings.size} 个未知属性（${unknownSettings.joinToString(", ")}），可能是新版本配置，当前版本不受影响")
                     }
                     try {
-                        // 字段类型校验
                         val expectedTypes = mapOf(
                             "themeMode" to "数字",
                             "outputPath" to "字符串",
@@ -600,7 +934,8 @@ class MainViewModel : ViewModel() {
                             "selectedCustomPromptId" to "字符串",
                             "androidAppMode" to "布尔",
                             "preferredMode" to "字符串",
-                            "configPlatform" to "字符串"
+                            "configPlatform" to "字符串",
+                            "fileTreePreviewMode" to "字符串"
                         )
                         val typeErrors = mutableListOf<String>()
                         for ((key, typeName) in expectedTypes) {
@@ -618,7 +953,7 @@ class MainViewModel : ViewModel() {
                         if (typeErrors.isNotEmpty()) {
                             failedItems.add("${typeErrors.size} 个字段类型错误：${typeErrors.joinToString(", ")}")
                         }
-                        
+
                         fun parseSet(key: String, fallback: Set<String>): Set<String> {
                             val arr = sJson.optJSONArray(key) ?: return fallback
                             val set = mutableSetOf<String>()
@@ -665,10 +1000,10 @@ class MainViewModel : ViewModel() {
                             selectedCustomPromptId = importedSelectedId,
                             androidAppMode = sJson.optBoolean("androidAppMode", cur.androidAppMode),
                             preferredMode = sJson.optString("preferredMode", cur.preferredMode),
-                            configPlatform = sJson.optString("configPlatform", cur.configPlatform)
+                            configPlatform = sJson.optString("configPlatform", cur.configPlatform),
+                            fileTreePreviewMode = sJson.optString("fileTreePreviewMode", cur.fileTreePreviewMode)
                         )
                         if (deferApply) {
-                            // 暂存模式：只改内存，不写 SharedPreferences
                             settings.value = newSettings.let { s ->
                                 if (s.androidAppMode && s.hardExcludeRules.intersect(ANDROID_HARD_EXCLUDE_RULES).isEmpty()) {
                                     s.copy(androidAppMode = false)
@@ -764,7 +1099,6 @@ class MainViewModel : ViewModel() {
         val s = preImportSettings ?: return
         val h = preImportHistory ?: emptyList()
         if (isImportDeferred) {
-            // 暂存模式：只回滚内存，不碰 SharedPreferences
             settings.value = s
             historyList.value = h
         } else {
@@ -800,6 +1134,17 @@ class MainViewModel : ViewModel() {
     fun confirmBinaryAddExclude(context: Context) {
         val pending = pendingBinaryConfirm.value ?: return
         val exts = extractExtensionsFromBinaryFiles(pending.binaryFiles)
+
+        if (pending.sourceType == "preview_scan") {
+            pendingBinaryConfirm.value = null
+            if (exts.isNotEmpty()) {
+                updateSettings { s -> s.copy(softExcludeRules = s.softExcludeRules + exts) }
+            }
+            val uri = pending.sourceUri ?: return
+            startPreviewScan(context, uri, previewIgnorePrompt)
+            return
+        }
+
         if (exts.isEmpty()) {
             confirmBinaryContinue(context)
             return
@@ -808,7 +1153,52 @@ class MainViewModel : ViewModel() {
             s.copy(softExcludeRules = s.softExcludeRules + exts)
         }
         pendingBinaryConfirm.value = null
+
+        // 用已扫描结果 + 新规则直接合并，不重扫
+        if (pending.sourceType == "tree" && pending.preparedRoot != null) {
+            if (previewExportActive) {
+                previewExporting.value = true
+                previewProgress.value = 0 to 0
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        mergeFromPrepared(context, pending, forceIncludeBinary = false)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        errorMessage.emit("合并失败: ${e.message}")
+                    } finally {
+                        previewExporting.value = false
+                        previewSessionForceIncludeBinary = false
+                        clearProgress()
+                    }
+                }
+            } else {
+                isLoading.value = true
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        mergeFromPrepared(context, pending, forceIncludeBinary = false)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        errorMessage.emit("合并失败: ${e.message}")
+                    } finally {
+                        isLoading.value = false
+                        clearProgress()
+                    }
+                }
+            }
+            return
+        }
+
+        // 兜底：preparedRoot 不可用，重扫（原逻辑）
+        if (previewExportActive && pending.sourceType == "tree") {
+            val uri = pending.sourceUri ?: return
+            previewExporting.value = true
+            previewProgress.value = 0 to 0
+            doGenerateFromTreeUri(context, uri, previewIgnorePrompt, pendingTempSoft, pendingTempHard, pendingForceInclude)
+            return
+        }
+
         isLoading.value = true
+        setProgress("正在重新扫描", "正在应用新的排除规则后重新扫描...")
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val cfg = settings.value
@@ -846,8 +1236,8 @@ class MainViewModel : ViewModel() {
                         promptMode = pending.promptMode
                     )
                 } else {
-                    saveResult(context, pending.folderName, scanResult.content, scanResult.godotVersion)
-                    if (pending.sourceType == "multi") {
+                    val saved = saveResult(context, pending.folderName, scanResult.content, scanResult.godotVersion)
+                    if (saved && pending.sourceType == "multi") {
                         clearPendingMultiFiles()
                     }
                 }
@@ -856,14 +1246,92 @@ class MainViewModel : ViewModel() {
                 showPermissionError.emit(Unit)
             } finally {
                 isLoading.value = false
+                clearProgress()
             }
         }
     }
 
     fun confirmBinaryContinue(context: Context) {
         val pending = pendingBinaryConfirm.value ?: return
+
+        if (pending.sourceType == "preview_scan") {
+            pendingBinaryConfirm.value = null
+            val uri = pending.sourceUri ?: return
+            previewSessionForceIncludeBinary = true
+            isLoading.value = true
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val cfg = settings.value
+                    val result = SourceMergeUtils.scanStructureLazy(
+                        context, uri, cfg.softExcludeRules, cfg.hardExcludeRules, detectBinary = false
+                    )
+                    if (result == null) {
+                        errorMessage.emit("无法读取该文件夹")
+                        return@launch
+                    }
+                    previewTree.value = result.tree
+                    previewProjectName.value = result.tree.name
+                    previewExporting.value = false
+                    currentScreen.value = "file_tree_preview"
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    errorMessage.emit("读取结构失败: ${e.message}")
+                    // 异常时清掉，避免下次非预览导出继承本次强制提取状态
+                    previewSessionForceIncludeBinary = false
+                } finally {
+                    isLoading.value = false
+                }
+            }
+            return
+        }
+
         pendingBinaryConfirm.value = null
+
+        // 用已扫描结果直接合并，不重扫
+        if (pending.sourceType == "tree" && pending.preparedRoot != null) {
+            if (previewExportActive) {
+                previewExporting.value = true
+                previewProgress.value = 0 to 0
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        mergeFromPrepared(context, pending, forceIncludeBinary = true)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        errorMessage.emit("合并失败: ${e.message}")
+                    } finally {
+                        previewExporting.value = false
+                        previewSessionForceIncludeBinary = false
+                        clearProgress()
+                    }
+                }
+            } else {
+                isLoading.value = true
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        mergeFromPrepared(context, pending, forceIncludeBinary = true)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        errorMessage.emit("合并失败: ${e.message}")
+                    } finally {
+                        isLoading.value = false
+                        clearProgress()
+                    }
+                }
+            }
+            return
+        }
+
+        // 兜底：preparedRoot 不可用，重扫（原逻辑）
+        if (previewExportActive && pending.sourceType == "tree") {
+            val uri = pending.sourceUri ?: return
+            previewExporting.value = true
+            previewProgress.value = 0 to 0
+            doGenerateFromTreeUri(context, uri, previewIgnorePrompt, pendingTempSoft, pendingTempHard, pendingForceInclude, forceBinary = true)
+            return
+        }
+
         isLoading.value = true
+        setProgress("正在重新扫描", "正在包含所有文件重新扫描...")
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val cfg = settings.value
@@ -889,8 +1357,8 @@ class MainViewModel : ViewModel() {
                         )
                     }
                 }
-                saveResult(context, pending.folderName, scanResult.content, scanResult.godotVersion)
-                if (pending.sourceType == "multi") {
+                val saved = saveResult(context, pending.folderName, scanResult.content, scanResult.godotVersion)
+                if (saved && pending.sourceType == "multi") {
                     clearPendingMultiFiles()
                 }
             } catch (e: Exception) {
@@ -898,12 +1366,19 @@ class MainViewModel : ViewModel() {
                 showPermissionError.emit(Unit)
             } finally {
                 isLoading.value = false
+                clearProgress()
             }
         }
     }
 
     fun cancelBinaryConfirm() {
+        val pending = pendingBinaryConfirm.value
         pendingBinaryConfirm.value = null
+        if (pending?.sourceType == "preview_scan") {
+            previewUri = null
+            previewIgnorePrompt = false
+            previewSessionForceIncludeBinary = false
+        }
     }
 
     fun viewHistoryItem(item: ExportResult) {
@@ -911,17 +1386,17 @@ class MainViewModel : ViewModel() {
         currentScreen.value = "result"
     }
 
-        fun completeOnboarding(path: String, preferredMode: String) {
+    fun completeOnboarding(path: String, preferredMode: String, keepImportedPromptMode: Boolean = false) {
         updateSettings { s ->
             val base = s.copy(
                 outputPath = path,
                 preferredMode = preferredMode,
                 onboardingCompleted = true,
-                // 无论选哪个模式，都强制保留 4 条 Android 资源目录规则
                 hardExcludeRules = s.hardExcludeRules + ANDROID_HARD_EXCLUDE_RULES
             )
-            // 用户已通过导入配置设置了自定义提示词 → 保留 CUSTOM 模式
-            if (s.promptMode == "CUSTOM" && s.customPrompts.isNotEmpty()) {
+            if (keepImportedPromptMode) {
+                base
+            } else if (s.promptMode == "CUSTOM" && s.customPrompts.isNotEmpty()) {
                 base
             } else {
                 when (preferredMode) {

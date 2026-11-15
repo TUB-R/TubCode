@@ -13,8 +13,8 @@ android {
         applicationId 'com.tub.code.md'
         minSdk 28
         targetSdk 34
-        versionCode 3603
-        versionName '3.6.3'
+        versionCode 3801
+        versionName '3.8.1'
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }

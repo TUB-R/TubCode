@@ -48,6 +48,8 @@ import com.tub.code.md.ui.screens.OnboardingScreen
 import com.tub.code.md.ui.screens.PermissionFixScreen
 import com.tub.code.md.ui.theme.AppTheme
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
@@ -55,31 +57,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.style.TextAlign
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
         val viewModel = ViewModelProvider(this)[MainViewModel::class.java]
         viewModel.init(applicationContext)
-        
-        // 仅已完成引导 + 使用外部存储的用户才自动申请权限
-        if (viewModel.settings.value.onboardingCompleted &&
-            viewModel.settings.value.outputPath != "APP_INTERNAL_STORAGE"
-        ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                if (!Environment.isExternalStorageManager()) {
-                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                    intent.data = Uri.parse("package:$packageName")
-                    startActivity(intent)
-                }
-            } else if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), 100)
-                }
-            }
-        }
-        
+
         setContent {
             val context = androidx.compose.ui.platform.LocalContext.current
             androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -88,6 +76,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val settings by viewModel.settings.collectAsState()
+
+            // Bug 3：引导完成后检测权限，没权限直接跳权限修复页
+            LaunchedEffect(settings.onboardingCompleted) {
+                if (settings.onboardingCompleted && settings.outputPath != "APP_INTERNAL_STORAGE") {
+                    if (!hasStoragePermission()) {
+                        viewModel.previousScreen = "home"
+                        viewModel.currentScreen.value = "permission_fix"
+                    }
+                }
+            }
+
             val isSystemDark = isSystemInDarkTheme()
             val darkTheme = when(settings.themeMode) {
                 1 -> false
@@ -96,7 +95,7 @@ class MainActivity : ComponentActivity() {
             }
 
             var showPermissionDialog by remember { mutableStateOf(false) }
-            
+
             LaunchedEffect(Unit) {
                 viewModel.showPermissionError.collect {
                     showPermissionDialog = true
@@ -123,11 +122,11 @@ class MainActivity : ComponentActivity() {
 
             var showVersionWarning by remember { mutableStateOf(false) }
             val result by viewModel.result.collectAsState()
-            
+
             LaunchedEffect(result) {
                 val currentPromptMode = viewModel.settings.value.promptMode
-                val isGodotMode = currentPromptMode == "GENERAL" || 
-                    currentPromptMode == "ADVANCED" || 
+                val isGodotMode = currentPromptMode == "GENERAL" ||
+                    currentPromptMode == "ADVANCED" ||
                     currentPromptMode == "TUB_GD"
                 if (result != null && result?.godotVersion == "Unknown" && isGodotMode) {
                     showVersionWarning = true
@@ -179,24 +178,81 @@ class MainActivity : ComponentActivity() {
                             settings = settings,
                             onImportConfig = { uri, cb -> viewModel.importConfig(context, uri, cb) },
                             onCancelImport = { viewModel.cancelImport() },
-                            onComplete = { path, preferredMode -> viewModel.completeOnboarding(path, preferredMode) }
+                            onComplete = { path, preferredMode, keepImported ->
+                                viewModel.completeOnboarding(path, preferredMode, keepImported)
+                            }
                         )
                     } else {
                         AppNavigation(viewModel)
-                        
+
                         val isLoading by viewModel.isLoading.collectAsState()
-                        if (isLoading) {
-                            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val globalScreen by viewModel.currentScreen.collectAsState()
+                        val globalPhase by viewModel.globalPhase.collectAsState()
+                        val globalDetail by viewModel.globalDetail.collectAsState()
+                        val globalProgress by viewModel.globalProgress.collectAsState()
+                        if (isLoading && globalScreen != "file_tree_preview") {
+                            // Bug 2：吞掉点击，阻止事件穿透
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f))
+                                    .pointerInput(Unit) { detectTapGestures { } },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 32.dp)
+                                ) {
                                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                     Spacer(modifier = Modifier.height(16.dp))
-                                    Text("正在扫描与合并，请稍候...", color = MaterialTheme.colorScheme.onBackground)
+                                    Text(
+                                        if (globalPhase.isNotBlank()) globalPhase else "正在处理，请稍候...",
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (globalDetail.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            globalDetail,
+                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (globalProgress.second > 0) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            "已完成 ${globalProgress.first} / ${globalProgress.second}",
+                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                                            fontSize = 13.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        LinearProgressIndicator(
+                                            progress = {
+                                                (globalProgress.first.toFloat() / globalProgress.second.toFloat()).coerceIn(0f, 1f)
+                                            },
+                                            modifier = Modifier.width(220.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun hasStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
     }
 }
@@ -210,7 +266,7 @@ fun AppNavigation(viewModel: MainViewModel) {
     val context = LocalContext.current
     val pendingBinary by viewModel.pendingBinaryConfirm.collectAsState()
 
-        if (pendingBinary != null) {
+    if (pendingBinary != null) {
         val pb = pendingBinary!!
         AlertDialog(
             onDismissRequest = { viewModel.cancelBinaryConfirm() },
@@ -311,7 +367,7 @@ fun AppNavigation(viewModel: MainViewModel) {
                     }
                     TextButton(onClick = { viewModel.confirmBinaryContinue(context) }) {
                         Text(
-                            "仍然继续",
+                            "强制提取",
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFE65100)
                         )
@@ -326,6 +382,8 @@ fun AppNavigation(viewModel: MainViewModel) {
             viewModel.currentScreen.value = viewModel.previousScreen
         } else if (screen == "permission_fix") {
             viewModel.currentScreen.value = viewModel.previousScreen
+        } else if (screen == "file_tree_preview") {
+            viewModel.cancelPreview()
         } else {
             viewModel.currentScreen.value = "home"
         }
@@ -346,9 +404,9 @@ fun AppNavigation(viewModel: MainViewModel) {
             onNavigateToMultiFile = { viewModel.currentScreen.value = "multi_files" },
             onHistoryItemClick = { item -> viewModel.viewHistoryItem(item) },
             onClearHistory = { callback -> viewModel.clearHistory(callback) },
-            onNavigateToSettings = { 
+            onNavigateToSettings = {
                 viewModel.previousScreen = "home"
-                viewModel.currentScreen.value = "settings" 
+                viewModel.currentScreen.value = "settings"
             }
         )
         "multi_files" -> MultiFileScreen(
@@ -357,10 +415,11 @@ fun AppNavigation(viewModel: MainViewModel) {
             onAddFile = { viewModel.addPendingMultiFile(context, it) },
             onRemoveFile = { viewModel.removePendingMultiFile(it) },
             onClearAll = { viewModel.clearPendingMultiFiles() },
+            onToggleSoftExcluded = { viewModel.toggleMultiFileSoftExcluded(it) },
             onStartMerge = { viewModel.startMultiFileMerge(context) },
-            onNavigateToSettings = { 
+            onNavigateToSettings = {
                 viewModel.previousScreen = "multi_files"
-                viewModel.currentScreen.value = "settings" 
+                viewModel.currentScreen.value = "settings"
             },
             onBack = { viewModel.currentScreen.value = "home" }
         )
@@ -392,5 +451,61 @@ fun AppNavigation(viewModel: MainViewModel) {
                 )
             }
         }
+        "file_tree_preview" -> {
+            val tree = viewModel.previewTree.collectAsState().value
+            val name = viewModel.previewProjectName.collectAsState().value
+            val exporting = viewModel.previewExporting.collectAsState().value
+            val progress = viewModel.previewProgress.collectAsState().value
+            val loadingNodePath = viewModel.previewExpandLoading.collectAsState().value
+            val exportPhase by viewModel.globalPhase.collectAsState()
+            val exportDetail by viewModel.globalDetail.collectAsState()
+            if (tree != null) {
+                // 全局软排除要包含默认软排除（.png / .mp3 等），否则预览里的眼睛默认不带斜杠
+                val effGlobalSoft = remember(settings.softExcludeRules) {
+                    settings.softExcludeRules + com.tub.code.md.utils.SourceMergeUtils.DEFAULT_SOFT_EXTS
+                }
+                com.tub.code.md.ui.screens.FileTreePreviewScreen(
+                    projectName = name,
+                    tree = tree,
+                    globalSoft = effGlobalSoft,
+                    globalHard = settings.hardExcludeRules,
+                    isExporting = exporting,
+                    progress = progress,
+                    loadingNodePath = loadingNodePath,
+                    exportPhase = exportPhase,
+                    exportDetail = exportDetail,
+                    onExpandNode = { viewModel.expandPreviewNode(it) },
+                    onConfirm = { tempSoft, tempHard, forceInclude ->
+                        viewModel.confirmPreview(context, tempSoft, tempHard, forceInclude)
+                    },
+                    onCancel = { viewModel.cancelPreview() }
+                )
+            }
+        }
+    }
+
+    val askShown by viewModel.showPreviewAskDialog.collectAsState()
+    if (askShown) {
+        AlertDialog(
+            onDismissRequest = { /* 强制二选一 */ },
+            title = { Text("是否预览文件树？") },
+            text = {
+                Text(
+                    "本次为完整导出。可在预览中临时排除文件 / 目录，仅对本次生效。",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.onPreviewAskConfirm(context) }) {
+                    Text("预览文件树")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.onPreviewAskSkip(context) }) {
+                    Text("跳过预览")
+                }
+            }
+        )
     }
 }

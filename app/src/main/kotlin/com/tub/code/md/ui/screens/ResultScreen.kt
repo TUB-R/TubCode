@@ -1,4 +1,3 @@
-
 package com.tub.code.md.ui.screens
 
 import android.content.ClipData
@@ -34,18 +33,18 @@ import java.io.File
 @Composable
 fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
     val context = LocalContext.current
-    
+
     val onCopy = {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Source Code", result.fullText))
         Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
     }
-    
+
     val onShareFile = {
         try {
             val file = File(result.filePath, result.fileName)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            
+
             val mimeType = when {
                 result.fileName.endsWith(".md") -> "text/markdown"
                 result.fileName.endsWith(".txt") -> "text/plain"
@@ -93,11 +92,8 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
         Spacer(modifier = Modifier.height(16.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // 替换 Description 为 Edit
             StatCard("字符", "${result.charCount}", Icons.Default.Edit, Modifier.weight(1f))
-            // 替换 Build 为 Settings
             StatCard("Token", "~${result.tokenCount}", Icons.Default.Settings, Modifier.weight(1f))
-            // 替换 Code 为 List
             StatCard("行数", "${result.lineCount}", Icons.AutoMirrored.Filled.List, Modifier.weight(1f))
         }
 
@@ -105,18 +101,17 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
-                onClick = onCopy, 
-                modifier = Modifier.weight(1f).height(50.dp), 
+                onClick = onCopy,
+                modifier = Modifier.weight(1f).height(50.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                // 替换 ContentCopy 为 Create
                 Icon(Icons.Default.Create, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("复制内容", fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
-                onClick = onShareFile, 
+                onClick = onShareFile,
                 modifier = Modifier.weight(1f).height(50.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)),
                 shape = RoundedCornerShape(12.dp)
@@ -128,13 +123,14 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
         }
 
         Spacer(modifier = Modifier.height(24.dp))
-        
+
         Text("内容预览", color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
 
-        // 修复：按字符数截断，50000 字符足以避免渲染 OOM 卡死
-        val previewLimitChars = 50000
-        val isTooLarge = result.fullText.length > previewLimitChars
-        val previewText = if (isTooLarge) result.fullText.take(previewLimitChars) else result.fullText
+        // Bug 7：按 KB 截断（与设置里「文件大小上限 (KB)」同单位）
+        // 用 UTF-8 codePoint 边界安全推进，不会切断中文 / emoji
+        val previewLimitKb = 300
+        val previewLimitBytes = previewLimitKb * 1024
+        val (previewText, isTooLarge) = truncateByUtf8Bytes(result.fullText, previewLimitBytes)
 
         Box(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
@@ -148,7 +144,7 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Box(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f), RoundedCornerShape(8.dp)).padding(12.dp)) {
                         Text(
-                            "内容过长，超出 300KB 预览限制。为保证流畅度已自动截断。完整内容请点击上方『复制内容』或『分享文件』查看。",
+                            "内容过长，超出 ${previewLimitKb}KB 预览限制。为保证流畅度已自动截断。完整内容请点击上方『复制内容』或『分享文件』查看。",
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
@@ -159,6 +155,35 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * 按 UTF-8 字节数安全截断。
+ *
+ * - 单位是 KB（与 Settings 里的「文件大小上限」一致）
+ * - 以 codePoint 为最小推进单位，避免切断中文（3 字节）或 emoji（4 字节 / 代理对）
+ * - 返回 (截断后文本, 是否发生截断)
+ */
+private fun truncateByUtf8Bytes(text: String, maxBytes: Int): Pair<String, Boolean> {
+    if (text.isEmpty()) return text to false
+    var byteCount = 0
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        val charCount = Character.charCount(cp)
+        val utf8Len = when {
+            cp < 0x80 -> 1
+            cp < 0x800 -> 2
+            cp < 0x10000 -> 3
+            else -> 4
+        }
+        if (byteCount + utf8Len > maxBytes) {
+            return text.substring(0, i) to true
+        }
+        byteCount += utf8Len
+        i += charCount
+    }
+    return text to false
 }
 
 @Composable

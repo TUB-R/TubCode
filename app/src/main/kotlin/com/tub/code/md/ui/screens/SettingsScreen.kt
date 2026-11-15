@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -43,13 +46,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tub.code.md.AppSettings
-import com.tub.code.md.MainViewModel
 import com.tub.code.md.ImportResult
 import com.tub.code.md.CustomPrompt
 import com.tub.code.md.utils.SourceMergeUtils
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
+import androidx.compose.ui.layout.positionInWindow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -109,8 +112,16 @@ fun SettingsScreen(
 
     var showInvalidPromptPathDialog by remember { mutableStateOf(false) }
     var invalidPathValue by remember { mutableStateOf("") }
+    var showFileTreePreviewDialog by remember { mutableStateOf(false) }
     
     val scrollState = rememberScrollState()
+
+    // 思考强度滑块位置追踪：仅当其进入屏幕附近时才播放无限动画，避免设置页常驻耗电
+    var reasoningSliderY by remember { mutableStateOf(0) }
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val screenHeightPx = with(density) { config.screenHeightDp.dp.toPx() }.toInt()
+    val isReasoningSliderVisible = reasoningSliderY > -200 && reasoningSliderY < screenHeightPx + 200
 
     var tempPath by remember { mutableStateOf(settings.outputPath) }
     LaunchedEffect(settings.outputPath) { tempPath = settings.outputPath }
@@ -310,18 +321,84 @@ fun SettingsScreen(
     }
 
     if (showPathDialog) {
+        var useInternal by remember(showPathDialog) {
+            mutableStateOf(settings.outputPath == "APP_INTERNAL_STORAGE")
+        }
+        var localPath by remember(showPathDialog) {
+            mutableStateOf(
+                if (settings.outputPath == "APP_INTERNAL_STORAGE") "/storage/emulated/0/Documents/"
+                else settings.outputPath
+            )
+        }
         AlertDialog(
             onDismissRequest = { showPathDialog = false },
             title = { Text("修改导出路径") },
-            text = { OutlinedTextField(value = tempPath, onValueChange = { tempPath = it }, modifier = Modifier.fillMaxWidth(), singleLine = true) },
+            text = {
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { useInternal = false }
+                            .padding(vertical = 8.dp)
+                    ) {
+                        RadioButton(selected = !useInternal, onClick = { useInternal = false })
+                        Column(modifier = Modifier.padding(start = 8.dp)) {
+                            Text("外部存储", fontWeight = FontWeight.Bold)
+                            Text(
+                                "保存到公共目录，可自由访问",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { useInternal = true }
+                            .padding(vertical = 8.dp)
+                    ) {
+                        RadioButton(selected = useInternal, onClick = { useInternal = true })
+                        Column(modifier = Modifier.padding(start = 8.dp)) {
+                            Text("应用内部", fontWeight = FontWeight.Bold)
+                            Text(
+                                "无需权限，卸载会删除",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                    if (!useInternal) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = localPath,
+                            onValueChange = { localPath = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("路径") }
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "文件会保存在 App 专属目录，无需任何权限。注意：卸载 App 或清除数据会一并删除这些文件。",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    onUpdateSettings { it.copy(outputPath = tempPath) }
+                    val finalPath = if (useInternal) "APP_INTERNAL_STORAGE" else localPath
+                    onUpdateSettings { it.copy(outputPath = finalPath) }
+                    tempPath = finalPath
                     showPathDialog = false
                     Toast.makeText(context, "路径已保存", Toast.LENGTH_SHORT).show()
                 }) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { tempPath = settings.outputPath; showPathDialog = false }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = { showPathDialog = false }) { Text("取消") }
+            }
         )
     }
 
@@ -366,6 +443,70 @@ fun SettingsScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showDefaultRulesDialog = false }) { Text("我知道了") } }
+        )
+    }
+
+    if (showFileTreePreviewDialog) {
+        AlertDialog(
+            onDismissRequest = { showFileTreePreviewDialog = false },
+            title = { Text("文件树预览") },
+            text = {
+                Column {
+                    Text(
+                        "完整导出前先展示文件树，可临时排除文件 / 目录（仅对本次生效）。",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val previewOptions = listOf(
+                        Triple("ASK", "每次询问", "每次完整导出时弹出询问是否预览"),
+                        Triple("ON", "开启", "完整导出前自动进入预览界面"),
+                        Triple("OFF", "关闭", "完整导出前不展示预览，直接合并")
+                    )
+                    previewOptions.forEach { (value, title, desc) ->
+                        val selected = if (value == "ON") {
+                            settings.fileTreePreviewMode != "ASK" && settings.fileTreePreviewMode != "OFF"
+                        } else {
+                            settings.fileTreePreviewMode == value
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = selected,
+                                    onClick = {
+                                        onUpdateSettings { s -> s.copy(fileTreePreviewMode = value) }
+                                        showFileTreePreviewDialog = false
+                                    }
+                                )
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    title,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    desc,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFileTreePreviewDialog = false }) { Text("取消") }
+            }
         )
     }
 
@@ -880,6 +1021,17 @@ fun SettingsScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
+                                IconButton(
+                                    onClick = { promptToDelete = cp },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "删除",
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1122,7 +1274,11 @@ fun SettingsScreen(
                     SectionTitle("思考强度", Icons.Default.Psychology)
                     LiquidReasoningSlider(
                         selectedIndex = when(settings.reasoningLevel) { "NO" -> 0; "LOW" -> 1; "HIGH" -> 2; "MAX" -> 3; else -> 2 },
-                        onSelected = { onUpdateSettings { s -> s.copy(reasoningLevel = when(it) { 0 -> "NO"; 1 -> "LOW"; 2 -> "HIGH"; else -> "MAX" }) } }
+                        onSelected = { onUpdateSettings { s -> s.copy(reasoningLevel = when(it) { 0 -> "NO"; 1 -> "LOW"; 2 -> "HIGH"; else -> "MAX" }) } },
+                        isVisible = isReasoningSliderVisible,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            reasoningSliderY = coords.positionInWindow().y.toInt()
+                        }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -1185,25 +1341,31 @@ fun SettingsScreen(
                         Text("仅对文件夹项目扫描生效，多文件合并不受限", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), fontSize = 12.sp)
                     }
                     var sizeText by remember { mutableStateOf(settings.maxFileSizeKb.toString()) }
-                    LaunchedEffect(settings.maxFileSizeKb) { 
-                        sizeText = settings.maxFileSizeKb.toString() 
+                    var sizeHasFocused by remember { mutableStateOf(false) }
+                    LaunchedEffect(settings.maxFileSizeKb) {
+                        sizeText = settings.maxFileSizeKb.toString()
                     }
                     OutlinedTextField(
                         value = sizeText,
-                        onValueChange = { 
-                            sizeText = it
-                        },
+                        onValueChange = { sizeText = it.filter { c -> c.isDigit() } },
                         modifier = Modifier.width(100.dp).onFocusChanged { focusState ->
-                            if (!focusState.isFocused) {
+                            if (focusState.isFocused) {
+                                sizeHasFocused = true
+                            } else if (sizeHasFocused) {
                                 val newVal = sizeText.toIntOrNull()
                                 if (newVal != null && newVal > 0) {
-                                    onUpdateSettings { s -> s.copy(maxFileSizeKb = newVal) }
+                                    val clamped = newVal.coerceIn(1, 10240)
+                                    if (clamped != newVal) {
+                                        Toast.makeText(context, "文件大小已限制在 1~10240 KB", Toast.LENGTH_SHORT).show()
+                                    }
+                                    sizeText = clamped.toString()
+                                    onUpdateSettings { s -> s.copy(maxFileSizeKb = clamped) }
                                 } else {
                                     sizeText = settings.maxFileSizeKb.toString()
                                 }
                             }
-                        }, 
-                        singleLine = true, 
+                        },
+                        singleLine = true,
                         suffix = { Text("KB", fontSize = 12.sp) }
                     )
                 }
@@ -1218,8 +1380,9 @@ fun SettingsScreen(
                         Text("历史记录储存的数量修改超出储存会自动清理旧的", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), fontSize = 12.sp)
                     }
                     var historyCountText by remember { mutableStateOf(settings.maxHistoryCount.toString()) }
-                    LaunchedEffect(settings.maxHistoryCount) { 
-                        historyCountText = settings.maxHistoryCount.toString() 
+                    var historyHasFocused by remember { mutableStateOf(false) }
+                    LaunchedEffect(settings.maxHistoryCount) {
+                        historyCountText = settings.maxHistoryCount.toString()
                     }
                     OutlinedTextField(
                         value = historyCountText,
@@ -1227,17 +1390,53 @@ fun SettingsScreen(
                             historyCountText = newVal.filter { it.isDigit() }
                         },
                         modifier = Modifier.width(100.dp).onFocusChanged { focusState ->
-                            if (!focusState.isFocused) {
+                            if (focusState.isFocused) {
+                                historyHasFocused = true
+                            } else if (historyHasFocused) {
                                 val newVal = historyCountText.toIntOrNull()
                                 if (newVal != null && newVal > 0) {
-                                    onUpdateSettings { s -> s.copy(maxHistoryCount = newVal) }
+                                    val clamped = newVal.coerceIn(1, 1000)
+                                    if (clamped != newVal) {
+                                        Toast.makeText(context, "历史数量已限制在 1~1000 条", Toast.LENGTH_SHORT).show()
+                                    }
+                                    historyCountText = clamped.toString()
+                                    onUpdateSettings { s -> s.copy(maxHistoryCount = clamped) }
                                 } else {
                                     historyCountText = settings.maxHistoryCount.toString()
                                 }
                             }
-                        }, 
-                        singleLine = true, 
+                        },
+                        singleLine = true,
                         suffix = { Text("条", fontSize = 12.sp) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                        .clickable { showFileTreePreviewDialog = true }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("文件树预览", color = MaterialTheme.colorScheme.onBackground)
+                        Text(
+                            text = when (settings.fileTreePreviewMode) {
+                                "ASK" -> "每次询问"
+                                "OFF" -> "关闭"
+                                else -> "开启"
+                            },
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                            fontSize = 12.sp
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
                     )
                 }
             }
@@ -1382,7 +1581,7 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("v3.6.3", color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.5f), fontSize = 12.sp)
+                        Text("v3.8.1", color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.5f), fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(16.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.1f))
                         Spacer(modifier = Modifier.height(16.dp))
@@ -1407,24 +1606,38 @@ fun SettingsScreen(
 }
 
 @Composable
-fun LiquidReasoningSlider(selectedIndex: Int, onSelected: (Int) -> Unit) {
+fun LiquidReasoningSlider(
+    selectedIndex: Int,
+    onSelected: (Int) -> Unit,
+    isVisible: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    // 动画进度用 remember 缓存：可见性变化时仅取消/恢复协程，不重建 Animatable，避免跳变或延迟
+    val animCache = remember { SliderAnimCache() }
+
     val speedMillis = when (selectedIndex) {
         0 -> 6000
         1 -> 5000
         2 -> 4000
         else -> 2000
     }
-
     val gradientLength = 1200f
 
-    val infiniteTransition = rememberInfiniteTransition(label = "liquid")
-    val shift by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = gradientLength,
-        animationSpec = infiniteRepeatable(
-            animation = tween(speedMillis, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ), label = "shift"
-    )
+    LaunchedEffect(isVisible, selectedIndex) {
+        if (!isVisible) return@LaunchedEffect
+        while (true) {
+            val current = animCache.shift.value
+            val remaining = (gradientLength - current).coerceAtLeast(1f)
+            val duration = (remaining / gradientLength * speedMillis).toInt().coerceAtLeast(50)
+            animCache.shift.animateTo(
+                targetValue = gradientLength,
+                animationSpec = tween(duration, easing = LinearEasing)
+            )
+            animCache.shift.snapTo(0f)
+        }
+    }
+
+    val shift = animCache.shift.value
 
     val targetFraction = selectedIndex / 3f
     val animatedFraction by animateFloatAsState(
@@ -1446,7 +1659,7 @@ fun LiquidReasoningSlider(selectedIndex: Int, onSelected: (Int) -> Unit) {
         tileMode = TileMode.Repeated
     )
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier.fillMaxWidth().height(48.dp),
             contentAlignment = Alignment.CenterStart
@@ -1460,7 +1673,7 @@ fun LiquidReasoningSlider(selectedIndex: Int, onSelected: (Int) -> Unit) {
                             shape = RoundedCornerShape(10.dp)
                         )
                 )
-                
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(animatedFraction)
@@ -1474,7 +1687,7 @@ fun LiquidReasoningSlider(selectedIndex: Int, onSelected: (Int) -> Unit) {
 
             Slider(
                 value = selectedIndex.toFloat(),
-                onValueChange = { 
+                onValueChange = {
                     val newIndex = it.roundToInt().coerceIn(0, 3)
                     if (newIndex != selectedIndex) onSelected(newIndex)
                 },
@@ -1490,7 +1703,7 @@ fun LiquidReasoningSlider(selectedIndex: Int, onSelected: (Int) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 10.dp, end = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -1522,5 +1735,14 @@ fun LiquidReasoningSlider(selectedIndex: Int, onSelected: (Int) -> Unit) {
         }
     }
 }
+
+/**
+ * 液体动画的持久化缓存。
+ * 可见性变化 / 重组时保留 shift 值，避免动画从头跳变或出现渲染延迟。
+ */
+private class SliderAnimCache {
+    val shift = androidx.compose.animation.core.Animatable(0f)
+}
+
 
 private data class PromptModeOption(val id: String, val title: String, val desc: String, val color: Color)

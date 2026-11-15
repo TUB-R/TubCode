@@ -1,11 +1,8 @@
 package com.tub.code.md.ui.screens
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -59,7 +56,7 @@ fun PermissionFixScreen(
             Column(modifier = Modifier.padding(20.dp)) {
                 Text("当前存储权限状态", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(modifier = Modifier.height(16.dp))
-                
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         if (hasPermission) Icons.Default.CheckCircle else Icons.Default.Cancel,
@@ -75,17 +72,7 @@ fun PermissionFixScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
                 Button(
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                            intent.data = Uri.parse("package:${context.packageName}")
-                            context.startActivity(intent)
-                        } else {
-                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                            intent.data = Uri.parse("package:${context.packageName}")
-                            context.startActivity(intent)
-                        }
-                    },
+                    onClick = { com.tub.code.md.utils.openStoragePermissionSettings(context) },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -111,7 +98,7 @@ fun PermissionFixScreen(
                     lineHeight = 20.sp
                 )
                 Spacer(modifier = Modifier.height(24.dp))
-                
+
                 OutlinedButton(
                     onClick = { onApplyInternal() },
                     modifier = Modifier.fillMaxWidth().height(50.dp),

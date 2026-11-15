@@ -42,7 +42,7 @@ fun OnboardingScreen(
     settings: AppSettings,
     onImportConfig: (Uri, (ImportResult) -> Unit) -> Unit,
     onCancelImport: () -> Unit,
-    onComplete: (path: String, preferredMode: String) -> Unit
+    onComplete: (path: String, preferredMode: String, keepImportedPromptMode: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
@@ -94,15 +94,8 @@ fun OnboardingScreen(
     }
 
     fun openPermissionSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-            intent.data = Uri.parse("package:${context.packageName}")
-            context.startActivity(intent)
-        } else {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-            intent.data = Uri.parse("package:${context.packageName}")
-            context.startActivity(intent)
-        }
+        com.tub.code.md.utils.openStoragePermissionSettings(context)
+
     }
 
     if (showPathDialog) {
@@ -264,7 +257,7 @@ fun OnboardingScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "文件会保存在 App 专属目录，无需任何权限。适合不想处理权限问题的场景。",
+                        "文件会保存在 App 专属目录，无需任何权限。注意：卸载 App 或清除数据会一并删除这些文件，建议定期分享或导出备份。",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         lineHeight = 18.sp
@@ -478,7 +471,7 @@ fun OnboardingScreen(
             onClick = {
                 val mode = selectedMode ?: return@Button
                 val path = if (mode == "internal") "APP_INTERNAL_STORAGE" else tempPath
-                onComplete(path, selectedPreferredMode)
+                onComplete(path, selectedPreferredMode, importResult != null && importResult!!.successCount > 0)
             },
             enabled = selectedMode != null,
             modifier = Modifier.fillMaxWidth().height(52.dp),

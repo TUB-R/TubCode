@@ -21,8 +21,20 @@ object SourceMergeUtils {
         ".bin", ".dat", ".pck", ".pak",
         ".so", ".dylib", ".a", ".lib", ".o"
     )
-    
-    // TEXT_EXTS 白名单已移除：改用纯黑名单（DEFAULT_SOFT_EXTS / 用户自定义规则）
+
+    // 已知纯文本扩展名：扫描时跳过二进制检测，直接视为文本
+    // 注意：这里是"跳过检测"不是"强制包含"，软排除规则优先级更高
+    val KNOWN_TEXT_EXTS = setOf(
+        "txt", "md", "markdown", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
+        "properties", "env", "log", "csv", "tsv",
+        "kt", "kts", "java", "py", "gd", "c", "cpp", "cc", "cxx", "h", "hpp",
+        "cs", "js", "mjs", "ts", "tsx", "jsx", "go", "rs", "swift", "php", "rb", "lua",
+        "dart", "r", "sh", "bash", "zsh", "bat", "cmd", "ps1",
+        "html", "htm", "css", "scss", "less", "svg", "sql", "gradle",
+        "glsl", "frag", "vert", "gdshader", "shader", "hlsl",
+        "obj", "mtl", "tscn", "tres", "godot", "import", "uid",
+        "license", "gitignore", "gitattributes", "editorconfig"
+    )
 
     data class FileNode(
         val name: String, val isDir: Boolean, val uri: Uri, val size: Long, 
@@ -30,8 +42,14 @@ object SourceMergeUtils {
     )
 
     data class ScanResult(
-        val content: String, 
+        val content: String,
         val godotVersion: String,
+        val binaryFiles: List<String> = emptyList(),
+        val preparedRoot: FileNode? = null
+    )
+
+    data class ScanStructureResult(
+        val tree: com.tub.code.md.FileTreeItem,
         val binaryFiles: List<String> = emptyList()
     )
 
@@ -41,11 +59,42 @@ object SourceMergeUtils {
         else String.format(Locale.US, "%.1f MB", size / (1024.0 * 1024.0))
     }
 
+    /**
+     * 中文感知的 Token 估算。
+     * CJK 字符（汉字 / 日文假名 / 韩文 / 全角标点）约 1.5 token/字，
+     * 其他字符（ASCII 等）约 0.25 token/字（即 4 字符 ≈ 1 token）。
+     * 相比旧版 text.length / 4，中文项目不会再严重低估。
+     */
+    fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var cjkCount = 0
+        var otherCount = 0
+        for (c in text) {
+            if (c in '\u4E00'..'\u9FFF' ||
+                c in '\u3040'..'\u30FF' ||
+                c in '\uAC00'..'\uD7AF' ||
+                c in '\uFF00'..'\uFFEF'
+            ) {
+                cjkCount++
+            } else {
+                otherCount++
+            }
+        }
+        return (cjkCount * 1.5 + otherCount / 4.0).toInt()
+    }
+
     fun scanDirectory(
         context: Context, treeUri: Uri, outputFormat: String, exportMode: String, promptMode: String, reasoningLevel: String,
         softExcludes: Set<String>, hardExcludes: Set<String>, maxFileSizeKb: Int, showGlobalFileSize: Boolean,
         customPromptContent: String = "", customPromptTitle: String = "", planMode: Boolean = false,
-        forceIncludeBinary: Boolean = false, configPlatform: String = "GODOT"
+        forceIncludeBinary: Boolean = false, configPlatform: String = "GODOT",
+        onProgress: ((Int) -> Unit)? = null,
+        temporarySoftExcludes: Set<String> = emptySet(),
+        temporaryHardExcludes: Set<String> = emptySet(),
+        onMergeProgress: ((current: Int, total: Int) -> Unit)? = null,
+        onScanProgress: ((current: Int, total: Int, currentFile: String) -> Unit)? = null,
+        onFileStart: ((currentFile: String) -> Unit)? = null,
+        forceIncludePaths: Set<String> = emptySet()
     ): ScanResult {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return ScanResult("无法读取该文件夹", "Unknown")
         
@@ -71,49 +120,367 @@ object SourceMergeUtils {
         }
 
         val rootNode = FileNode(rootDoc.name ?: "Project", true, rootDoc.uri, 0, rootDoc)
-        
-        fun parseDir(doc: DocumentFile, node: FileNode) {
+        val tmpHardSet = temporaryHardExcludes.toSet()
+
+        val mergedSoftExcludes = softExcludes + DEFAULT_SOFT_EXTS + temporarySoftExcludes
+        val binaryFiles = mutableListOf<String>()
+
+        val totalFilesForProgress = fastCountFiles(rootDoc, hardExcludes, tmpHardSet)
+        onScanProgress?.invoke(0, totalFilesForProgress, "")
+        onProgress?.invoke(0)
+
+        var scannedCount = 0
+        fun parseDir(doc: DocumentFile, node: FileNode, parentPath: String) {
             doc.listFiles().forEach { child ->
+                val childName = child.name ?: ""
+                val relPath = if (parentPath.isEmpty()) childName else "$parentPath/$childName"
                 if (child.isDirectory) {
-                    val dirName = child.name ?: ""
-                    val isHardDir = DEFAULT_HARD_DIRS.contains(dirName) || hardExcludes.contains(dirName) || hardExcludes.contains("$dirName/")
+                    val isHardDir = DEFAULT_HARD_DIRS.contains(childName)
+                        || hardExcludes.contains(childName)
+                        || hardExcludes.contains("$childName/")
+                        || tmpHardSet.contains(relPath)
                     if (!isHardDir) {
-                        val childNode = FileNode(dirName, true, child.uri, 0, child)
+                        val childNode = FileNode(childName, true, child.uri, 0, child)
                         node.children.add(childNode)
-                        parseDir(child, childNode)
+                        parseDir(child, childNode, relPath)
                     }
                 } else {
-                    val fileName = child.name ?: ""
-                    val ext = fileName.substringAfterLast(".").lowercase()
-                    val isHardFile = hardExcludes.contains(".$ext") || hardExcludes.contains(ext)
+                    val ext = childName.substringAfterLast(".").lowercase()
+                    val isHardFile = hardExcludes.contains(".$ext")
+                        || hardExcludes.contains(ext)
+                        || tmpHardSet.contains(relPath)
                     if (!isHardFile) {
-                        node.children.add(FileNode(fileName, false, child.uri, child.length(), child))
+                        node.children.add(FileNode(childName, false, child.uri, child.length(), child))
+                        scannedCount++
+                        onProgress?.invoke(scannedCount)
+                        onScanProgress?.invoke(scannedCount, totalFilesForProgress, relPath)
+
+                        val isForceInc = isForceIncluded(relPath, forceIncludePaths)
+                        val isSoftFiltered = !isForceInc && (
+                            mergedSoftExcludes.contains(".$ext")
+                                || mergedSoftExcludes.contains(ext)
+                                || isTempSoftMatch(relPath, mergedSoftExcludes)
+                        )
+                        val isOversize = child.length() > maxFileSizeKb * 1024L
+                        val isKnownText = KNOWN_TEXT_EXTS.contains(ext)
+                        if (!isForceInc && !isSoftFiltered && !isOversize &&
+                            !forceIncludeBinary && !isKnownText &&
+                            isBinaryQuickCheck(context, child.uri, child.length())
+                        ) {
+                            binaryFiles.add(relPath)
+                        }
                     }
                 }
             }
         }
-        parseDir(rootDoc, rootNode)
+        parseDir(rootDoc, rootNode, "")
+        onProgress?.invoke(scannedCount)
+        onScanProgress?.invoke(scannedCount, totalFilesForProgress, "")
 
-        val binaryFiles = mutableListOf<String>()
-        val mergedSoftExcludes = softExcludes + DEFAULT_SOFT_EXTS
-        val content = buildOutput(context, rootNode.name, rootNode, outputFormat, exportMode, promptMode, reasoningLevel, mergedSoftExcludes, maxFileSizeKb, showGlobalFileSize, detectedVersion, customPromptContent, customPromptTitle, binaryFiles, planMode, forceIncludeBinary, configPlatform)
+        if (binaryFiles.isNotEmpty() && !forceIncludeBinary) {
+            return ScanResult("", detectedVersion, binaryFiles, rootNode)
+        }
+        val content = buildOutput(context, rootNode.name, rootNode, outputFormat, exportMode, promptMode, reasoningLevel, mergedSoftExcludes, maxFileSizeKb, showGlobalFileSize, detectedVersion, customPromptContent, customPromptTitle, binaryFiles, planMode, forceIncludeBinary, configPlatform, onMergeProgress = onMergeProgress, onFileStart = onFileStart, forceIncludePaths = forceIncludePaths)
         return ScanResult(content, detectedVersion, binaryFiles)
+    }
+
+    fun scanStructure(
+        context: Context, treeUri: Uri,
+        softExcludes: Set<String>, hardExcludes: Set<String>,
+        detectBinary: Boolean = true
+    ): ScanStructureResult? {
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
+        val mergedSoft = softExcludes + DEFAULT_SOFT_EXTS
+        val binaryFiles = mutableListOf<String>()
+        val root = com.tub.code.md.FileTreeItem(
+            name = rootDoc.name ?: "Project",
+            relativePath = "",
+            isDir = true,
+            size = 0
+        )
+        fun walk(doc: DocumentFile, parent: com.tub.code.md.FileTreeItem, parentPath: String) {
+            doc.listFiles().forEach { child ->
+                val childName = child.name ?: ""
+                val relPath = if (parentPath.isEmpty()) childName else "$parentPath/$childName"
+                if (child.isDirectory) {
+                    val isHardDir = DEFAULT_HARD_DIRS.contains(childName)
+                        || hardExcludes.contains(childName)
+                        || hardExcludes.contains("$childName/")
+                    if (!isHardDir) {
+                        val node = com.tub.code.md.FileTreeItem(
+                            name = childName,
+                            relativePath = relPath,
+                            isDir = true,
+                            size = 0,
+                            uri = child.uri,
+                            childrenLoaded = true
+                        )
+                        parent.children.add(node)
+                        walk(child, node, relPath)
+                    }
+                } else {
+                    val ext = childName.substringAfterLast(".").lowercase()
+                    val isHardFile = hardExcludes.contains(".$ext") || hardExcludes.contains(ext)
+                    if (!isHardFile) {
+                        parent.children.add(
+                            com.tub.code.md.FileTreeItem(
+                                name = childName,
+                                relativePath = relPath,
+                                isDir = false,
+                                size = child.length(),
+                                uri = child.uri,
+                                childrenLoaded = true
+                            )
+                        )
+                        if (detectBinary) {
+                            val isSoftFiltered = mergedSoft.contains(".$ext") || mergedSoft.contains(ext)
+                            val isKnownText = KNOWN_TEXT_EXTS.contains(ext)
+                            if (!isSoftFiltered && !isKnownText &&
+                                isBinaryQuickCheck(context, child.uri, child.length())
+                            ) {
+                                binaryFiles.add(relPath)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        walk(rootDoc, root, "")
+        return ScanStructureResult(root, binaryFiles)
+    }
+
+    fun scanStructureLazy(
+        context: Context, treeUri: Uri,
+        softExcludes: Set<String>, hardExcludes: Set<String>,
+        detectBinary: Boolean = true
+    ): ScanStructureResult? {
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
+        val mergedSoft = softExcludes + DEFAULT_SOFT_EXTS
+        val binaryFiles = mutableListOf<String>()
+        val root = com.tub.code.md.FileTreeItem(
+            name = rootDoc.name ?: "Project",
+            relativePath = "",
+            isDir = true,
+            size = 0,
+            uri = rootDoc.uri,
+            childrenLoaded = true
+        )
+
+        rootDoc.listFiles().forEach { child ->
+            val childName = child.name ?: ""
+            val relPath = childName
+            if (child.isDirectory) {
+                val isHardDir = DEFAULT_HARD_DIRS.contains(childName)
+                    || hardExcludes.contains(childName)
+                    || hardExcludes.contains("$childName/")
+                if (!isHardDir) {
+                    root.children.add(com.tub.code.md.FileTreeItem(
+                        name = childName,
+                        relativePath = relPath,
+                        isDir = true,
+                        size = 0,
+                        uri = child.uri,
+                        childrenLoaded = false
+                    ))
+                }
+            } else {
+                val ext = childName.substringAfterLast(".").lowercase()
+                val isHardFile = hardExcludes.contains(".$ext") || hardExcludes.contains(ext)
+                if (!isHardFile) {
+                    root.children.add(com.tub.code.md.FileTreeItem(
+                        name = childName,
+                        relativePath = relPath,
+                        isDir = false,
+                        size = child.length(),
+                        uri = child.uri,
+                        childrenLoaded = true
+                    ))
+                    if (detectBinary) {
+                        val isSoftFiltered = mergedSoft.contains(".$ext") || mergedSoft.contains(ext)
+                        val isKnownText = KNOWN_TEXT_EXTS.contains(ext)
+                        if (!isSoftFiltered && !isKnownText &&
+                            isBinaryQuickCheck(context, child.uri, child.length())
+                        ) {
+                            binaryFiles.add(relPath)
+                        }
+                    }
+                }
+            }
+        }
+        return ScanStructureResult(root, binaryFiles)
+    }
+
+    fun mergePreparedScan(
+        context: Context, preparedRoot: FileNode,
+        outputFormat: String, exportMode: String, promptMode: String, reasoningLevel: String,
+        softExcludes: Set<String>, hardExcludes: Set<String>, maxFileSizeKb: Int, showGlobalFileSize: Boolean,
+        customPromptContent: String = "", customPromptTitle: String = "",
+        planMode: Boolean = false, forceIncludeBinary: Boolean = true, configPlatform: String = "GODOT",
+        temporarySoftExcludes: Set<String> = emptySet(),
+        temporaryHardExcludes: Set<String> = emptySet(),
+        onMergeProgress: ((current: Int, total: Int) -> Unit)? = null,
+        onFileStart: ((currentFile: String) -> Unit)? = null,
+        forceIncludePaths: Set<String> = emptySet()
+    ): ScanResult {
+        val mergedSoft = softExcludes + DEFAULT_SOFT_EXTS + temporarySoftExcludes
+        val binaryFiles = mutableListOf<String>()
+        val version = detectGodotVersion(context, preparedRoot)
+        val content = buildOutput(
+            context, preparedRoot.name, preparedRoot, outputFormat, exportMode, promptMode, reasoningLevel,
+            mergedSoft, maxFileSizeKb, showGlobalFileSize, version,
+            customPromptContent, customPromptTitle, binaryFiles,
+            planMode, forceIncludeBinary, configPlatform,
+            onMergeProgress = onMergeProgress,
+            onFileStart = onFileStart,
+            forceIncludePaths = forceIncludePaths
+        )
+        return ScanResult(content, version, binaryFiles)
+    }
+
+    private fun detectGodotVersion(context: Context, rootNode: FileNode): String {
+        val projectFile = rootNode.children.find { it.name == "project.godot" && !it.isDir } ?: return "Unknown"
+        return try {
+            val text = context.contentResolver.openInputStream(projectFile.uri)?.bufferedReader()?.use { it.readText() } ?: return "Unknown"
+            val regexFeatures = Regex("""config/features\s*=\s*PackedStringArray\(\s*"([^"]+)"""")
+            val match = regexFeatures.find(text)
+            if (match != null) {
+                val rawVer = match.groupValues[1]
+                val parts = rawVer.split(".")
+                if (parts.size >= 2) "${parts[0]}.${parts[1]}" else rawVer
+            } else if (text.contains("config_version=5")) "4.x" else "Unknown"
+        } catch (e: Exception) { "Unknown" }
+    }
+
+    fun scanChildrenOf(
+        context: Context, treeUri: Uri, parentRelPath: String,
+        softExcludes: Set<String>, hardExcludes: Set<String>,
+        detectBinary: Boolean = true
+    ): Pair<List<com.tub.code.md.FileTreeItem>, List<String>>? {
+        var current = DocumentFile.fromTreeUri(context, treeUri) ?: return null
+        if (parentRelPath.isNotEmpty()) {
+            for (seg in parentRelPath.split("/")) {
+                if (seg.isEmpty()) continue
+                current = current.findFile(seg) ?: return null
+            }
+        }
+        if (!current.isDirectory) return null
+
+        val mergedSoft = softExcludes + DEFAULT_SOFT_EXTS
+        val children = mutableListOf<com.tub.code.md.FileTreeItem>()
+        val binaryFiles = mutableListOf<String>()
+
+        current.listFiles().forEach { child ->
+            val childName = child.name ?: ""
+            val relPath = if (parentRelPath.isEmpty()) childName else "$parentRelPath/$childName"
+            if (child.isDirectory) {
+                val isHardDir = DEFAULT_HARD_DIRS.contains(childName)
+                    || hardExcludes.contains(childName)
+                    || hardExcludes.contains("$childName/")
+                if (!isHardDir) {
+                    children.add(com.tub.code.md.FileTreeItem(
+                        name = childName,
+                        relativePath = relPath,
+                        isDir = true,
+                        size = 0,
+                        uri = child.uri,
+                        childrenLoaded = false
+                    ))
+                }
+            } else {
+                val ext = childName.substringAfterLast(".").lowercase()
+                val isHardFile = hardExcludes.contains(".$ext") || hardExcludes.contains(ext)
+                if (!isHardFile) {
+                    children.add(com.tub.code.md.FileTreeItem(
+                        name = childName,
+                        relativePath = relPath,
+                        isDir = false,
+                        size = child.length(),
+                        uri = child.uri,
+                        childrenLoaded = true
+                    ))
+                    if (detectBinary) {
+                        val isSoftFiltered = mergedSoft.contains(".$ext") || mergedSoft.contains(ext)
+                        val isKnownText = KNOWN_TEXT_EXTS.contains(ext)
+                        if (!isSoftFiltered && !isKnownText &&
+                            isBinaryQuickCheck(context, child.uri, child.length())
+                        ) {
+                            binaryFiles.add(relPath)
+                        }
+                    }
+                }
+            }
+        }
+        return children to binaryFiles
+    }
+
+    private fun isBinaryQuickCheck(context: Context, uri: Uri, size: Long): Boolean {
+        if (size == 0L) return false
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(1024)
+                val read = input.read(buffer)
+                if (read <= 0) return@use false
+                val isBom = (read >= 3 &&
+                    buffer[0] == 0xEF.toByte() && buffer[1] == 0xBB.toByte() && buffer[2] == 0xBF.toByte()) ||
+                    (read >= 2 && (
+                        (buffer[0] == 0xFF.toByte() && buffer[1] == 0xFE.toByte()) ||
+                        (buffer[0] == 0xFE.toByte() && buffer[1] == 0xFF.toByte())
+                    ))
+                if (isBom) return@use false
+                for (i in 0 until read) {
+                    if (buffer[i] == 0.toByte()) return@use true
+                }
+                false
+            } ?: false
+        } catch (_: Exception) { false }
+    }
+
+    private fun fastCountFiles(
+        rootDoc: DocumentFile,
+        hardExcludes: Set<String>,
+        tmpHardSet: Set<String>
+    ): Int {
+        var count = 0
+        fun walk(doc: DocumentFile, parentPath: String) {
+            doc.listFiles().forEach { child ->
+                val childName = child.name ?: ""
+                val relPath = if (parentPath.isEmpty()) childName else "$parentPath/$childName"
+                if (child.isDirectory) {
+                    val isHardDir = DEFAULT_HARD_DIRS.contains(childName)
+                        || hardExcludes.contains(childName)
+                        || hardExcludes.contains("$childName/")
+                        || tmpHardSet.contains(relPath)
+                    if (!isHardDir) walk(child, relPath)
+                } else {
+                    val ext = childName.substringAfterLast(".").lowercase()
+                    val isHardFile = hardExcludes.contains(".$ext")
+                        || hardExcludes.contains(ext)
+                        || tmpHardSet.contains(relPath)
+                    if (!isHardFile) count++
+                }
+            }
+        }
+        walk(rootDoc, "")
+        return count
     }
 
     fun processMultipleFiles(
         context: Context, files: List<SelectedFile>, outputFormat: String, 
         softExcludes: Set<String>, hardExcludes: Set<String>, maxFileSizeKb: Int, showGlobalFileSize: Boolean,
-        forceIncludeBinary: Boolean = false
+        forceIncludeBinary: Boolean = false,
+        onProgress: ((current: Int, total: Int, currentFile: String) -> Unit)? = null
     ): ScanResult {
         val sb = StringBuilder()
         val binaryFiles = mutableListOf<String>()
         val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         val detectedVersion = ""
+        val totalFiles = files.size
+        onProgress?.invoke(0, totalFiles, "")
 
         if (outputFormat == "XML") {
             sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project name=\"MultiFiles\" generated=\"$date\">\n")
             sb.append("  <files>\n")
-            files.forEach { file ->
+            files.forEachIndexed { fileIndex, file ->
                 val uri = file.uri
                 val name = file.name
                 val pathStr = getDisplayNameAndPath(context, uri).second
@@ -127,8 +494,8 @@ object SourceMergeUtils {
                 
                 val ext = name.substringAfterLast(".").lowercase()
                 val isHardFiltered = hardExcludes.contains(".$ext") || hardExcludes.contains(ext)
-                val mergedSoftExcludes = softExcludes + DEFAULT_SOFT_EXTS
-                val isSoftFiltered = mergedSoftExcludes.contains(".$ext") || mergedSoftExcludes.contains(ext)
+                val isSoftFiltered = file.softExcluded
+                val isUserForceInclude = file.defaultSoftExcluded && !file.softExcluded
                 
                 if (!isHardFiltered) {
                     val sizeAttr = if (showGlobalFileSize) " size=\"${formatSize(size)}\"" else ""
@@ -138,16 +505,24 @@ object SourceMergeUtils {
                     
                     if (isSoftFiltered) {
                         sb.append("      <![CDATA[\n[内容已省略：命中软排除规则]\n]]>\n")
-                    } else if (!forceIncludeBinary && isBinaryFile(context, uri, size)) {
-                        binaryFiles.add(pathStr)
-                        sb.append("      <![CDATA[\n[二进制资源已省略]\n]]>\n")
                     } else {
-                        val rawText = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                        val text = rawText.replace("]]>", "]]]]><![CDATA[>")
-                        sb.append("      <![CDATA[\n$text\n]]>\n")
+                        val forceExtract = isUserForceInclude || forceIncludeBinary
+                        val rawText = if (forceExtract) readTextForceInclude(context, uri, size)
+                                      else readTextIfNotBinary(context, uri, size)
+                        when {
+                            rawText != null -> {
+                                val text = rawText.replace("]]>", "]]]]><![CDATA[>")
+                                sb.append("      <![CDATA[\n$text\n]]>\n")
+                            }
+                            else -> {
+                                binaryFiles.add(pathStr)
+                                sb.append("      <![CDATA[\n[二进制资源已省略]\n]]>\n")
+                            }
+                        }
                     }
                     sb.append("    </file>\n")
                 }
+                onProgress?.invoke(fileIndex + 1, totalFiles, name)
             }
             sb.append("  </files>\n</project>")
             return ScanResult(sb.toString(), detectedVersion, binaryFiles)
@@ -171,8 +546,8 @@ object SourceMergeUtils {
             
             val ext = name.substringAfterLast(".").lowercase()
             val isHardFiltered = hardExcludes.contains(".$ext") || hardExcludes.contains(ext)
-            val mergedSoftExcludes = softExcludes + DEFAULT_SOFT_EXTS
-                val isSoftFiltered = mergedSoftExcludes.contains(".$ext") || mergedSoftExcludes.contains(ext)
+            val isSoftFiltered = file.softExcluded
+            val isUserForceInclude = file.defaultSoftExcluded && !file.softExcluded
             
             if (!isHardFiltered) {
                 val sizeStr = if (showGlobalFileSize) " (${formatSize(size)})" else ""
@@ -181,15 +556,23 @@ object SourceMergeUtils {
                 
                 if (isSoftFiltered) {
                     sb.append("> **[内容已省略]** 命中软排除规则过滤。\n\n")
-                } else if (!forceIncludeBinary && isBinaryFile(context, uri, size)) {
-                    binaryFiles.add(pathStr)
-                    sb.append("> **[内容已省略]** 二进制资源，文件大小: ${formatSize(size)}\n\n")
                 } else {
-                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                    if (isMd) sb.append("```${getLang(ext)}\n").append(text).append("\n```\n\n")
-                    else sb.append(text).append("\n\n")
+                    val forceExtract = isUserForceInclude || forceIncludeBinary
+                    val text = if (forceExtract) readTextForceInclude(context, uri, size)
+                               else readTextIfNotBinary(context, uri, size)
+                    when {
+                        text != null -> {
+                            if (isMd) sb.append("```${getLang(ext)}\n").append(text).append("\n```\n\n")
+                            else sb.append(text).append("\n\n")
+                        }
+                        else -> {
+                            binaryFiles.add(pathStr)
+                            sb.append("> **[内容已省略]** 二进制资源，文件大小: ${formatSize(size)}\n\n")
+                        }
+                    }
                 }
             }
+            onProgress?.invoke(index + 1, totalFiles, name)
         }
         return ScanResult(sb.toString(), detectedVersion, binaryFiles)
     }
@@ -202,24 +585,32 @@ object SourceMergeUtils {
                 if (nameIdx != -1) name = cursor.getString(nameIdx)
             }
         }
-        
+
         var path = uri.path ?: return Pair(name, name)
-        
-        if (path.startsWith("/document/primary:")) {
-            path = path.replace("/document/primary:", "/storage/emulated/0/")
-        } else if (path.startsWith("/document/")) {
-            path = path.substringAfter("/document/")
-        } else if (path.startsWith("/tree/")) {
-            path = path.substringAfter("/tree/").substringBefore("/document/")
-        } else if (path.startsWith("document:")) {
-             return Pair(name, name)
+
+        // 部分 SAF URI 的 path 未解码，含 %3A (%:) / %2F (/) / %25 (%) 等
+        if (path.contains("%3A") || path.contains("%3a") ||
+            path.contains("%2F") || path.contains("%2f") ||
+            path.contains("%25")) {
+            try {
+                path = java.net.URLDecoder.decode(path, "UTF-8")
+            } catch (_: Exception) { /* 解码失败就用原值 */ }
         }
-        
-        val decoded = try { java.net.URLDecoder.decode(path, "UTF-8") } catch (e: Exception) { path }
-        if (decoded.startsWith("document:") || decoded.contains("%2F") || decoded.contains("primary:")) {
-             return Pair(name, name)
+
+        // 去掉各种 SAF 前缀，只保留可读的相对路径
+        path = when {
+            path.startsWith("/document/primary:") -> path.removePrefix("/document/primary:")
+            path.startsWith("/document/") -> path.removePrefix("/document/")
+            path.startsWith("/tree/") -> path.substringAfter("/tree/").substringBefore("/document/")
+            path.startsWith("document:") -> path.removePrefix("document:")
+            else -> path
         }
-        return Pair(name, decoded)
+
+        // 如果 path 里没有 /，说明是系统 ID（msf:123 / image:456 / video:789 / raw:xxx / download:xxx）
+        // 或纯文件名，回退到 DISPLAY_NAME 更清晰
+        if (!path.contains("/")) return Pair(name, name)
+
+        return Pair(name, path)
     }
 
     private fun buildOutput(
@@ -229,12 +620,27 @@ object SourceMergeUtils {
         binaryFiles: MutableList<String> = mutableListOf(),
         planMode: Boolean = false,
         forceIncludeBinary: Boolean = false,
-        configPlatform: String = "GODOT"
+        configPlatform: String = "GODOT",
+        onMergeProgress: ((current: Int, total: Int) -> Unit)? = null,
+        onFileStart: ((currentFile: String) -> Unit)? = null,
+        forceIncludePaths: Set<String> = emptySet()
     ): String {
         val sb = StringBuilder()
         val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         
         if (exportMode == "PROJECT_CONFIG") {
+            var totalConfig = 0
+            fun countConfigs(node: FileNode) {
+                if (!node.isDir) {
+                    if (shouldExtractConfigFile(node.name, configPlatform)) totalConfig++
+                } else {
+                    node.children.forEach { countConfigs(it) }
+                }
+            }
+            countConfigs(rootNode)
+            onMergeProgress?.invoke(0, totalConfig)
+            var configCount = 0
+
             if (outputFormat == "XML") {
                 sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project name=\"$projectName\" godot_version=\"$godotVersion\" generated=\"$date\">\n")
                 sb.append("  <files>\n")
@@ -251,6 +657,8 @@ object SourceMergeUtils {
                                 val text = rawText.replace("]]>", "]]]]><![CDATA[>")
                                 sb.append("    <file path=\"$relPath\"$langAttr$sizeAttr>\n      <![CDATA[\n$text\n]]>\n    </file>\n")
                             } catch (e: Exception) {}
+                            configCount++
+                            onMergeProgress?.invoke(configCount, totalConfig)
                         }
                     } else {
                         val newPath = if (path.isEmpty()) node.name else "$path/${node.name}"
@@ -271,6 +679,8 @@ object SourceMergeUtils {
                                 val text = context.contentResolver.openInputStream(node.uri)?.bufferedReader()?.use { it.readText() } ?: ""
                                 sb.append("### $relPath$sizeStr\n\n```ini\n$text\n```\n\n")
                             } catch (e: Exception) {}
+                            configCount++
+                            onMergeProgress?.invoke(configCount, totalConfig)
                         }
                     } else {
                         val newPath = if (path.isEmpty()) node.name else "$path/${node.name}"
@@ -291,12 +701,21 @@ object SourceMergeUtils {
             
             if (exportMode == "FULL_EXPORT") {
                 sb.append("  <files>\n")
+                var xmlFileIndex = 0
+                val xmlTotalFiles = countFiles(rootNode)
+                onMergeProgress?.invoke(0, xmlTotalFiles)
                 fun extractXml(node: FileNode, path: String) {
                     if (!node.isDir) {
+                        xmlFileIndex++
                         val relPath = if (path.isEmpty()) node.name else "$path/${node.name}"
                         val ext = node.name.substringAfterLast(".").lowercase()
                         val mergedSoftExcludes = softExcludes + DEFAULT_SOFT_EXTS
-                val isSoftFiltered = mergedSoftExcludes.contains(".$ext") || mergedSoftExcludes.contains(ext)
+                        val isForceInc = isForceIncluded(relPath, forceIncludePaths)
+                        val isSoftFiltered = !isForceInc && (
+                            mergedSoftExcludes.contains(".$ext")
+                                || mergedSoftExcludes.contains(ext)
+                                || isTempSoftMatch(relPath, mergedSoftExcludes)
+                        )
                         
                         val sizeAttr = if (showGlobalFileSize) " size=\"${formatSize(node.size)}\"" else ""
                         val lang = getLang(ext)
@@ -306,19 +725,20 @@ object SourceMergeUtils {
                             sb.append("      <![CDATA[\n[内容已省略：命中软排除规则]\n]]>\n")
                         } else if (node.size > maxFileSizeKb * 1024L) {
                             sb.append("      <![CDATA[\n[内容已省略：文件超限]\n]]>\n")
-                        } else if (!forceIncludeBinary && isBinaryFile(context, node.uri, node.size)) {
-                            binaryFiles.add(relPath)
-                            sb.append("      <![CDATA[\n[二进制资源已省略]\n]]>\n")
                         } else {
-                            try {
-                                val rawText = context.contentResolver.openInputStream(node.uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                            val forceExtract = isForceInc || forceIncludeBinary
+                            val rawText = if (forceExtract) readTextForceInclude(context, node.uri, node.size)
+                                          else readTextIfNotBinary(context, node.uri, node.size)
+                            if (rawText == null) {
+                                binaryFiles.add(relPath)
+                                sb.append("      <![CDATA[\n[二进制资源已省略]\n]]>\n")
+                            } else {
                                 val text = rawText.replace("]]>", "]]]]><![CDATA[>")
                                 sb.append("      <![CDATA[\n$text\n]]>\n")
-                            } catch (e: Exception) {
-                                sb.append("      <![CDATA[\n无法读取\n]]>\n")
                             }
                         }
                         sb.append("    </file>\n")
+                        onMergeProgress?.invoke(xmlFileIndex, xmlTotalFiles)
                     } else {
                         val newPath = if (path.isEmpty()) node.name else "$path/${node.name}"
                         node.children.sortedBy { it.name.lowercase() }.forEach { extractXml(it, newPath) }
@@ -348,7 +768,17 @@ object SourceMergeUtils {
         if (exportMode == "DIR_ONLY" || exportMode == "FULL_EXPORT") {
             if (isMd) sb.append("## 目录结构\n\n```\n")
             else sb.append("--- 目录结构 ---\n\n")
-            sb.append(buildTree(rootNode, showGlobalFileSize = showGlobalFileSize))
+            if (exportMode == "DIR_ONLY") {
+                val totalForTree = countFiles(rootNode)
+                var treeFileCount = 0
+                onMergeProgress?.invoke(0, totalForTree)
+                sb.append(buildTree(rootNode, showGlobalFileSize = showGlobalFileSize) {
+                    treeFileCount++
+                    onMergeProgress?.invoke(treeFileCount, totalForTree)
+                })
+            } else {
+                sb.append(buildTree(rootNode, showGlobalFileSize = showGlobalFileSize))
+            }
             if (isMd) sb.append("\n```\n\n") else sb.append("\n\n")
         }
 
@@ -358,14 +788,21 @@ object SourceMergeUtils {
             
             var fileIndex = 0
             val totalFiles = countFiles(rootNode)
+            onMergeProgress?.invoke(0, totalFiles)
 
             fun extractContent(node: FileNode, path: String) {
                 if (!node.isDir) {
                     fileIndex++
                     val relPath = if (path.isEmpty()) node.name else "$path/${node.name}"
+                    onFileStart?.invoke(relPath)
                     val ext = node.name.substringAfterLast(".").lowercase()
+                    val isForceInc = isForceIncluded(relPath, forceIncludePaths)
                     val mergedSoftExcludes = softExcludes + DEFAULT_SOFT_EXTS
-                val isSoftFiltered = mergedSoftExcludes.contains(".$ext") || mergedSoftExcludes.contains(ext)
+                    val isSoftFiltered = !isForceInc && (
+                        mergedSoftExcludes.contains(".$ext")
+                            || mergedSoftExcludes.contains(ext)
+                            || isTempSoftMatch(relPath, mergedSoftExcludes)
+                    )
                     
                     val sizeStr = if (showGlobalFileSize) " (${formatSize(node.size)})" else ""
                     if (isMd) sb.append("### [$fileIndex/$totalFiles] $projectName/$relPath$sizeStr\n\n")
@@ -375,17 +812,21 @@ object SourceMergeUtils {
                         sb.append("> **[内容已省略]** 此处存在软排除规则过滤。\n\n")
                     } else if (node.size > maxFileSizeKb * 1024L) {
                         sb.append("> **[内容超限已忽略]** 文件大小 ${formatSize(node.size)}，超过设定上限 ${maxFileSizeKb} KB。\n\n")
-                    } else if (!forceIncludeBinary && isBinaryFile(context, node.uri, node.size)) {
-                        binaryFiles.add(relPath)
-                        sb.append("> **[内容已省略]** 此处存在二进制资源文件。\n\n")
                     } else {
-                        try {
-                            val text = context.contentResolver.openInputStream(node.uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                            if (isMd) sb.append("```${getLang(ext)}\n").append(text).append("\n```\n\n")
-                            else sb.append(text).append("\n\n")
-                        } catch (e: Exception) {
-                            sb.append("> 无法读取内容\n\n")
+                        val forceExtract = isForceInc || forceIncludeBinary
+                        val text = if (forceExtract) readTextForceInclude(context, node.uri, node.size)
+                                   else readTextIfNotBinary(context, node.uri, node.size)
+                        when {
+                            text != null -> {
+                                if (isMd) sb.append("```${getLang(ext)}\n").append(text).append("\n```\n\n")
+                                else sb.append(text).append("\n\n")
+                            }
+                            else -> {
+                                binaryFiles.add(relPath)
+                                sb.append("> **[内容已省略]** 此处存在二进制资源文件。\n\n")
+                            }
                         }
+                        onMergeProgress?.invoke(fileIndex, totalFiles)
                     }
                 } else {
                     val newPath = if (path.isEmpty()) node.name else "$path/${node.name}"
@@ -430,43 +871,89 @@ object SourceMergeUtils {
         }
     }
 
-    private fun isBinaryFile(context: Context, uri: Uri, size: Long): Boolean {
-        if (size == 0L) return false
-        return try {
-            val stream = context.contentResolver.openInputStream(uri) ?: return false
-            stream.use { input ->
-                val buffer = ByteArray(1024)
-                val read = input.read(buffer)
-                if (read <= 0) return false
 
-                // UTF-8 BOM: EF BB BF —— 确定是文本
-                if (read >= 3 &&
-                    (buffer[0].toInt() and 0xFF) == 0xEF &&
-                    (buffer[1].toInt() and 0xFF) == 0xBB &&
-                    (buffer[2].toInt() and 0xFF) == 0xBF
-                ) {
-                    return false
-                }
-                // UTF-16 BOM: FF FE (LE) / FE FF (BE) —— 确定是文本
-                if (read >= 2) {
-                    val b0 = buffer[0].toInt() and 0xFF
-                    val b1 = buffer[1].toInt() and 0xFF
-                    if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)) {
-                        return false
+    /**
+     * 一次开流读取文本内容。null = 命中二进制（含 0x00 且无 BOM），否则为文本。
+     * 相比 isBinaryFile() + 再次 openInputStream 读全文，只打开一次 IO 流。
+     */
+    private fun readTextIfNotBinary(context: Context, uri: Uri, size: Long): String? {
+        if (size == 0L) return ""
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val first = ByteArray(1024)
+                val firstRead = input.read(first)
+                if (firstRead <= 0) return@use ""
+
+                val isBom = (firstRead >= 3 &&
+                    first[0] == 0xEF.toByte() && first[1] == 0xBB.toByte() && first[2] == 0xBF.toByte()) ||
+                    (firstRead >= 2 && (
+                        (first[0] == 0xFF.toByte() && first[1] == 0xFE.toByte()) ||
+                        (first[0] == 0xFE.toByte() && first[1] == 0xFF.toByte())
+                    ))
+                if (!isBom) {
+                    for (i in 0 until firstRead) {
+                        if (first[i] == 0.toByte()) return@use null
                     }
                 }
-                // 无 BOM 时退回 0x00 检测
-                for (i in 0 until read) {
-                    if (buffer[i] == 0.toByte()) return true
+
+                val baos = java.io.ByteArrayOutputStream()
+                baos.write(first, 0, firstRead)
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val r = input.read(chunk)
+                    if (r <= 0) break
+                    baos.write(chunk, 0, r)
                 }
+                baos.toString("UTF-8")
             }
-            false
-        } catch (_: Exception) {
-            false
-        }
+        } catch (_: Exception) { null }
     }
 
-    private fun buildTree(node: FileNode, prefix: String = "", showGlobalFileSize: Boolean = false): String {
+    /**
+     * 匹配预览里的临时软排除路径。只匹配"完整相对路径"形式（"src" 或 "src/a.gd"），
+     * 不做后缀匹配（后缀匹配由调用处的 contains(".$ext") 处理）。
+     * "src" 命中时会连带匹配 "src/xxx"。
+     */
+    private fun isTempSoftMatch(relPath: String, rules: Set<String>): Boolean {
+        for (r in rules) {
+            if (r.isBlank()) continue
+            if (r.startsWith(".") || r.endsWith("/")) continue
+            if (relPath == r || relPath.startsWith("$r/")) return true
+        }
+        return false
+    }
+
+    private fun isForceIncluded(relPath: String, forcePaths: Set<String>): Boolean {
+        if (forcePaths.isEmpty()) return false
+        for (p in forcePaths) {
+            if (p.isBlank()) continue
+            if (relPath == p || relPath.startsWith("$p/")) return true
+        }
+        return false
+    }
+
+    private fun readTextForceInclude(context: Context, uri: Uri, size: Long): String? {
+        if (size == 0L) return ""
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val baos = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val r = input.read(chunk)
+                    if (r <= 0) break
+                    baos.write(chunk, 0, r)
+                }
+                baos.toString("ISO-8859-1")
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun buildTree(
+        node: FileNode,
+        prefix: String = "",
+        showGlobalFileSize: Boolean = false,
+        onFileProcessed: (() -> Unit)? = null
+    ): String {
         val sb = StringBuilder()
         if (prefix.isEmpty()) sb.append("└── 📁 ${node.name}\n")
         val children = node.children.sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
@@ -475,13 +962,15 @@ object SourceMergeUtils {
             val conn = if (isLast) "└── " else "├── "
             val icon = if (child.isDir) "📁" else "📄"
             val actualPrefix = if (prefix.isEmpty()) "    " else prefix
-            
+
             val sizeStr = if (showGlobalFileSize && !child.isDir) " (${formatSize(child.size)})" else ""
             sb.append("$actualPrefix$conn$icon ${child.name}$sizeStr\n")
-            
+
             if (child.isDir) {
                 val nextPrefix = actualPrefix + if (isLast) "    " else "│   "
-                sb.append(buildTree(child, nextPrefix, showGlobalFileSize))
+                sb.append(buildTree(child, nextPrefix, showGlobalFileSize, onFileProcessed))
+            } else {
+                onFileProcessed?.invoke()
             }
         }
         return sb.toString()
