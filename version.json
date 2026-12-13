@@ -1,0 +1,14 @@
+{
+  "versionCode": 3904,
+  "versionName": "3.9.4",
+  "changelog": [
+    "恢复探索提示词（explorePrompt）机制，按需取文件更省上下文",
+    "新增自定义提示词重名自动编号：未命名、未命名 (2)…",
+    "恢复「输出格式怎么选」「输出模式怎么选」帮助弹窗",
+    "调整包名与版本号体系，可与旧版本共存安装",
+    "修复若干导出与设置项校验问题"
+  ],
+  "downloadUrl": "https://github.com/TUB-R/TubCode/releases/latest",
+  "forceUpdate": false,
+  "minSupportedVersionCode": 3000
+}
