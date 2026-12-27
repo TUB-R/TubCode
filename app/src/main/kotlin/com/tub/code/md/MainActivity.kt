@@ -151,10 +151,10 @@ class MainActivity : ComponentActivity() {
             // 标题、正文、按钮文案与按钮动作全部由云端 popup.json 控制
             remotePopup?.let { popup ->
                 // 按钮倒计时：倒计时结束前按钮不可点、弹窗也关不掉
-                var countdownLeft by remember(popup.id, popup.countdownSeconds) {
+                var countdownLeft by remember(popup.fingerprint, popup.countdownSeconds) {
                     mutableStateOf(popup.countdownSeconds)
                 }
-                LaunchedEffect(popup.id, popup.countdownSeconds) {
+                LaunchedEffect(popup.fingerprint, popup.countdownSeconds) {
                     countdownLeft = popup.countdownSeconds
                     while (countdownLeft > 0) {
                         kotlinx.coroutines.delay(1000L)
@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
                             TextButton(
                                 enabled = !locked,
                                 onClick = {
-                                    performPopupOption(context, popup.id, opt)
+                                    performPopupOption(context, popup.fingerprint, opt)
                                     if (popup.dismissible ||
                                         opt.action == com.tub.code.md.utils.RemotePopup.Action.NEVER
                                     ) {
@@ -196,7 +196,7 @@ class MainActivity : ComponentActivity() {
                                     TextButton(
                                         enabled = !locked,
                                         onClick = {
-                                            performPopupOption(context, popup.id, opt)
+                                            performPopupOption(context, popup.fingerprint, opt)
                                             if (popup.dismissible ||
                                                 opt.action == com.tub.code.md.utils.RemotePopup.Action.NEVER
                                             ) {
@@ -551,10 +551,10 @@ fun AppNavigation(viewModel: MainViewModel) {
 }
 
 
-/** 执行远程弹窗某个选项的动作：none 只关弹窗；url 打开浏览器；never 关掉并记住这个 id */
+/** 执行远程弹窗某个选项的动作：none 只关弹窗；url 打开浏览器；never 关掉并记住当前内容指纹 */
 private fun performPopupOption(
     context: android.content.Context,
-    popupId: String,
+    fingerprint: String,
     option: com.tub.code.md.utils.RemotePopup.PopupOption
 ) {
     when (option.action) {
@@ -568,7 +568,7 @@ private fun performPopupOption(
             }
         }
         com.tub.code.md.utils.RemotePopup.Action.NEVER -> {
-            com.tub.code.md.utils.RemotePopup.markDismissed(context, popupId)
+            com.tub.code.md.utils.RemotePopup.markDismissed(context, fingerprint)
             android.widget.Toast.makeText(context, "已设置不再提醒", android.widget.Toast.LENGTH_SHORT).show()
         }
     }

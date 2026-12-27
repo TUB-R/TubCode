@@ -1,5 +1,4 @@
 {
-  "id": "notice-01",
   "enabled": true,
   "title": "公告",
   "content": "欢迎使用 TUB_Code。\n\n遇到问题可以去 GitHub 反馈。",

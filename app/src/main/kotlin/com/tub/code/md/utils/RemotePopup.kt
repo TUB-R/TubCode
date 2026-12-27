@@ -17,7 +17,6 @@ import kotlinx.coroutines.withContext
  *
  * popup.json 结构：
  * {
- *   "id": "notice-01",              // 弹窗 ID（数字或英文都行）
  *   "enabled": true,                // false 不弹
  *   "title": "提示",
  *   "content": "……",                // 字符串或字符串数组
@@ -31,8 +30,9 @@ import kotlinx.coroutines.withContext
  *   ]
  * }
  *
- * 选项 action：url 跳转浏览器 / none 只关弹窗 / never 关掉并记住 id（不再提醒）。
- * 记住的 id 与云端 id 相同 → 不再弹；云端 id 变了 → 清掉旧记录，重新弹。
+ * 选项 action：url 跳转浏览器 / none 只关弹窗 / never 关掉并记住不再提醒。
+ * 不再提醒不靠 id：把整份 JSON 文本算成指纹存本地，下次内容没变（指纹相同）→ 不弹；
+ * 内容一变指纹就变 → 清掉旧记录，重新弹。
  */
 object RemotePopup {
 
@@ -42,7 +42,7 @@ object RemotePopup {
         "https://gh-proxy.org/https://raw.githubusercontent.com/$REPO/$BRANCH/popup.json"
 
     private const val PREFS = "remote_popup"
-    private const val KEY_DISMISSED_ID = "dismissed_id"
+    private const val KEY_DISMISSED_FINGERPRINT = "dismissed_fingerprint"
 
     /** 弹窗按钮支持的动作 */
     object Action {
@@ -52,7 +52,7 @@ object RemotePopup {
         /** 调起浏览器打开 url */
         const val URL = "url"
 
-        /** 关闭弹窗并记住这个 id（不再提醒） */
+        /** 关闭弹窗并记住当前内容指纹（不再提醒） */
         const val NEVER = "never"
     }
 
@@ -65,7 +65,7 @@ object RemotePopup {
 
     /** 云端下发的弹窗 */
     data class Popup(
-        val id: String,
+        val fingerprint: String,
         val title: String,
         val content: String,
         val options: List<PopupOption>,
@@ -101,41 +101,48 @@ object RemotePopup {
                 return@withContext FetchResult.Silent
             }
 
-            val id = json.optString("id", "").trim()
-            if (id.isEmpty()) {
-                return@withContext FetchResult.Skip("远程弹窗无法解析")
-            }
+            // 本地指纹：整份 JSON 文本算 SHA-256，内容一变指纹就变
+            val fingerprint = fingerprintOf(trimmed)
 
             val prefs = context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val dismissedId = prefs.getString(KEY_DISMISSED_ID, null)
+            val dismissed = prefs.getString(KEY_DISMISSED_FINGERPRINT, null)
 
-            // 这个 id 已经点过“不再提醒” → 不弹
-            if (dismissedId == id) {
+            // 已经点过“不再提醒”且内容没变 → 不弹
+            if (dismissed == fingerprint) {
                 return@withContext FetchResult.Skip("不再提醒-弹窗未变动")
             }
 
-            // 云端 id 变了 → 清掉旧记录，重新弹
-            if (!dismissedId.isNullOrEmpty()) {
-                prefs.edit().remove(KEY_DISMISSED_ID).apply()
+            // 内容变了（或之前没有记录）→ 清掉旧记录，重新弹
+            if (!dismissed.isNullOrEmpty()) {
+                prefs.edit().remove(KEY_DISMISSED_FINGERPRINT).apply()
             }
 
-            FetchResult.Show(parse(json, id))
+            FetchResult.Show(parse(json, fingerprint))
         } catch (e: Exception) {
             FetchResult.Skip("远程弹窗无法解析")
         }
     }
 
-    /** 点了“不再提醒”：记住这个 id */
-    fun markDismissed(context: Context, id: String) {
+    /** 点了“不再提醒”：记住当前弹窗内容的指纹 */
+    fun markDismissed(context: Context, fingerprint: String) {
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_DISMISSED_ID, id)
+            .putString(KEY_DISMISSED_FINGERPRINT, fingerprint)
             .apply()
     }
 
-    private fun parse(json: JSONObject, id: String): Popup {
+    /** 把整份弹窗 JSON 文本算成指纹（SHA-256 十六进制） */
+    private fun fingerprintOf(text: String): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val bytes = md.digest(text.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) sb.append(String.format("%02x", b))
+        return sb.toString()
+    }
+
+    private fun parse(json: JSONObject, fingerprint: String): Popup {
         val title = json.optString("title", "").trim().ifBlank { "提示" }
         val content = readContent(json.opt("content"))
 
@@ -171,7 +178,7 @@ object RemotePopup {
         val toast = json.optString("toast", "").trim()
 
         return Popup(
-            id = id,
+            fingerprint = fingerprint,
             title = title,
             content = content,
             options = options,
