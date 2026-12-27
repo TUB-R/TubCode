@@ -545,6 +545,7 @@ fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}
             onRemoveCustomPrompt = { id -> viewModel.removeCustomPrompt(id) },
             onSelectCustomPrompt = { id -> viewModel.selectCustomPrompt(id) },
             onUpdateCustomPrompt = { id, title, content -> viewModel.updateCustomPrompt(id, title, content) },
+            onResetAppData = { viewModel.resetForFactoryImport() },
             onCancelImport = { viewModel.cancelImport() }
         )
         "permission_fix" -> PermissionFixScreen(

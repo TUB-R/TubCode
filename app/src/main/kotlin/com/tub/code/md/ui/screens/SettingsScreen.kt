@@ -58,6 +58,7 @@ import com.tub.code.md.ImportResult
 import com.tub.code.md.CustomPrompt
 import com.tub.code.md.utils.SourceMergeUtils
 import com.tub.code.md.utils.AboutBannerCache
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -73,6 +74,7 @@ fun SettingsScreen(
     onRemoveCustomPrompt: (String) -> Unit = {},
     onSelectCustomPrompt: (String) -> Unit = {},
     onCancelImport: () -> Unit = {},
+    onResetAppData: () -> Unit = {},
     onUpdateCustomPrompt: (String, String, String) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -85,6 +87,9 @@ fun SettingsScreen(
     var editingPrompt by remember { mutableStateOf<CustomPrompt?>(null) }
     var showEditPromptDialog by remember { mutableStateOf(false) }
     var pendingImportResult by remember { mutableStateOf<ImportResult?>(null) }
+    var showImportBackupDialog by remember { mutableStateOf(false) }
+    var showImportResetConfirmDialog by remember { mutableStateOf(false) }
+    var backupForResetInProgress by remember { mutableStateOf(false) }
     var showAndroidEnableDialog by remember { mutableStateOf(false) }
     var showAndroidDisableDialog by remember { mutableStateOf(false) }
 
@@ -92,9 +97,16 @@ fun SettingsScreen(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
+            val wasBackupForReset = backupForResetInProgress
+            backupForResetInProgress = false
             onExportConfig(uri) { msg ->
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                if (wasBackupForReset && msg.startsWith("配置已导出")) {
+                    showImportResetConfirmDialog = true
+                }
             }
+        } else if (backupForResetInProgress) {
+            backupForResetInProgress = false
         }
     }
     val importConfigLauncher = rememberLauncherForActivityResult(
@@ -333,6 +345,90 @@ fun SettingsScreen(
         "TUB_PY" -> "TUB_PY"
         "CUSTOM" -> "自定义提示词"
         else -> previewPromptMode
+    }
+
+    if (showImportBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportBackupDialog = false },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFF9800)) },
+            title = { Text("需要备份当前配置吗？") },
+            text = {
+                Column {
+                    Text(
+                        "导入配置会先彻底清空当前 App 数据（设置、历史记录、自定义提示词、不再提醒状态、缓存和应用内部文件），然后进入引导页重新导入配置文件。",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "建议先备份当前配置；不备份也可以直接继续。",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showImportBackupDialog = false
+                    backupForResetInProgress = true
+                    val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(java.util.Date())
+                    exportConfigLauncher.launch("TUB_Code_Config_$ts.json")
+                }) { Text("备份当前配置") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showImportBackupDialog = false
+                    showImportResetConfirmDialog = true
+                }) { Text("不备份，继续", color = MaterialTheme.colorScheme.error) }
+            }
+        )
+    }
+
+    if (showImportResetConfirmDialog) {
+        var confirmCountdown by remember { mutableStateOf(4) }
+        LaunchedEffect(Unit) {
+            for (left in 3 downTo 0) {
+                delay(1000L)
+                confirmCountdown = left
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showImportResetConfirmDialog = false },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("确认清空数据并导入配置？") },
+            text = {
+                Column {
+                    Text(
+                        "将彻底恢复出厂状态：不再提醒公告、横幅链接缓存、历史记录、应用内部导出的文件、自定义提示词和所有设置都会清空，然后进入引导页重新选择配置文件。",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        if (confirmCountdown > 0) "${confirmCountdown} 秒后可以确认" else " ",
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = confirmCountdown == 0,
+                    onClick = {
+                        showImportResetConfirmDialog = false
+                        pendingImportResult = null
+                        onResetAppData()
+                    }
+                ) { Text("确认清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportResetConfirmDialog = false }) { Text("取消") }
+            }
+        )
     }
 
     if (pendingImportResult != null) {
@@ -1713,7 +1809,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                             Text("导出配置")
                         }
                         OutlinedButton(
-                            onClick = { importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            onClick = { showImportBackupDialog = true },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
                         ) {
