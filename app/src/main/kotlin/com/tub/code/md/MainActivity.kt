@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 
@@ -224,14 +225,14 @@ class MainActivity : ComponentActivity() {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                             Text(popup.content, fontSize = 13.sp, lineHeight = 19.sp)
                             if (popup.countdownSeconds > 0) {
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = if (locked) "⏳ ${countdownLeft} 秒后可点击按钮" else " ",
+                                    text = if (locked) "${countdownLeft} 秒后可以操作" else " ",
                                     fontSize = 12.sp,
-                                    lineHeight = 18.sp,
+                                    lineHeight = 16.sp,
                                     color = MaterialTheme.colorScheme.primary,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().offset(y = 4.dp)
                                 )
                             }
                         }
