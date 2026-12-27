@@ -124,6 +124,28 @@ object RemotePopup {
         }
     }
 
+    /**
+     * 手动查看公告（点主界面公告按钮）：忽略“不再提醒”和 enabled，只要内容能解析就弹。
+     * 任何异常都不会抛，统一变成 Skip 提示。必须在协程中调用。
+     */
+    suspend fun fetchManual(context: Context): FetchResult = withContext(Dispatchers.IO) {
+        try {
+            val raw = httpGet(POPUP_JSON_URL)
+                ?: return@withContext FetchResult.Skip("公告获取失败，请稍后再试")
+            val trimmed = raw.trim().removePrefix("\uFEFF").trim()
+            if (!trimmed.startsWith("{")) {
+                return@withContext FetchResult.Skip("公告获取失败，请稍后再试")
+            }
+            val json = JSONObject(trimmed)
+            if (!json.optBoolean("enabled", true)) {
+                return@withContext FetchResult.Skip("暂无公告")
+            }
+            FetchResult.Show(parse(json, fingerprintOf(trimmed)))
+        } catch (e: Exception) {
+            FetchResult.Skip("公告获取失败，请稍后再试")
+        }
+    }
+
     /** 点了“不再提醒”：记住当前弹窗内容的指纹 */
     fun markDismissed(context: Context, fingerprint: String) {
         context.applicationContext

@@ -45,6 +45,7 @@ fun HomeScreen(
     onNavigateToMultiFile: () -> Unit,
     onHistoryItemClick: (ExportResult) -> Unit,
     onClearHistory: ((String) -> Unit) -> Unit,
+    onAnnouncementClick: () -> Unit = {},
     onNavigateToSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -144,6 +145,9 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            IconButton(onClick = onAnnouncementClick) {
+                Icon(Icons.Default.Campaign, contentDescription = "公告", tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
+            }
             IconButton(onClick = { showHistoryDialog = true }) { 
                 Icon(Icons.Default.History, contentDescription = "历史", tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)) 
             }

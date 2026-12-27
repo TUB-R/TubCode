@@ -125,6 +125,27 @@ class MainActivity : ComponentActivity() {
             var remotePopup by remember {
                 mutableStateOf<com.tub.code.md.utils.RemotePopup.Popup?>(null)
             }
+            val popupScope = rememberCoroutineScope()
+            val openAnnouncement: () -> Unit = {
+                popupScope.launch {
+                    when (val result = com.tub.code.md.utils.RemotePopup.fetchManual(context)) {
+                        is com.tub.code.md.utils.RemotePopup.FetchResult.Show -> {
+                            if (result.popup.toast.isNotBlank()) {
+                                android.widget.Toast.makeText(
+                                    context, result.popup.toast, android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            remotePopup = result.popup
+                        }
+                        is com.tub.code.md.utils.RemotePopup.FetchResult.Skip -> {
+                            android.widget.Toast.makeText(
+                                context, result.message, android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        com.tub.code.md.utils.RemotePopup.FetchResult.Silent -> {}
+                    }
+                }
+            }
 
             // 启动时拉一次云端 popup.json：Show 就弹；Skip 用 Toast 小提示（失败 / 云端关闭 / 已不再提醒）
             LaunchedEffect(Unit) {
@@ -215,7 +236,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     } else {
-                        AppNavigation(viewModel)
+                        AppNavigation(viewModel, onAnnouncementClick = openAnnouncement)
 
                         val isLoading by viewModel.isLoading.collectAsState()
                         val globalScreen by viewModel.currentScreen.collectAsState()
@@ -290,7 +311,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppNavigation(viewModel: MainViewModel) {
+fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}) {
     val screen by viewModel.currentScreen.collectAsState()
     val result by viewModel.result.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -436,6 +457,7 @@ fun AppNavigation(viewModel: MainViewModel) {
             onNavigateToMultiFile = { viewModel.currentScreen.value = "multi_files" },
             onHistoryItemClick = { item -> viewModel.viewHistoryItem(item) },
             onClearHistory = { callback -> viewModel.clearHistory(callback) },
+            onAnnouncementClick = onAnnouncementClick,
             onNavigateToSettings = {
                 viewModel.previousScreen = "home"
                 viewModel.currentScreen.value = "settings"
