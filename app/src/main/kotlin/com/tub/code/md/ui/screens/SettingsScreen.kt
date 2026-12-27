@@ -1747,12 +1747,6 @@ if (settings.exportMode != "FULL_EXPORT") {
                                 }
                             }
                             Spacer(modifier = Modifier.weight(1f))
-                            // 图片在分割线处淡出
-                            Box(
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))))
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                             // 底部毛玻璃半透区：一行 by TUB-R + 仓库 + 应用反馈
                             Row(
                                 modifier = Modifier.fillMaxWidth()
@@ -1764,7 +1758,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                                 Text("by TUB-R", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), fontSize = 12.sp)
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Text(
-                                    "仓库",
+                                    "Github仓库",
                                     color = MaterialTheme.colorScheme.primary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1824,7 +1818,29 @@ private suspend fun loadUrlBitmap(url: String): ImageBitmap? {
                 instanceFollowRedirects = true
             }
             if (conn.responseCode != 200) return@withContext null
-            conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: return@withContext null
+            // 按 EXIF 方向旋转，避免相机拍的图片被横竖放错
+            val orientation = try {
+                android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                    .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
+            } catch (e: Exception) {
+                android.media.ExifInterface.ORIENTATION_NORMAL
+            }
+            val matrix = android.graphics.Matrix()
+            when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                android.media.ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+                android.media.ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+            }
+            val fixed = if (orientation == android.media.ExifInterface.ORIENTATION_NORMAL) bmp
+                else android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            fixed.asImageBitmap()
         } catch (e: Exception) {
             null
         } finally {
