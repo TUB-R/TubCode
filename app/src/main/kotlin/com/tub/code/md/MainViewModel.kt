@@ -156,14 +156,22 @@ class MainViewModel : ViewModel() {
             prefs.edit().putString("exportMode", "DIR_ONLY").apply()
         }
 
+        val rawPromptMode = prefs.getString("promptMode", "TUB_PY") ?: "TUB_PY"
+        val loadedPromptMode = when (rawPromptMode) {
+            "GENERAL", "ADVANCED", "TUB_APP", "APP_TUB" -> "TUB_PY"
+            else -> rawPromptMode
+        }
+        // 旧值（如已停用的 TUB_APP）顺手把磁盘上的记录也修正为 TUB_PY
+        if (loadedPromptMode != rawPromptMode) {
+            prefs.edit().putString("promptMode", loadedPromptMode).apply()
+        }
+
         settings.value = AppSettings(
             themeMode = prefs.getInt("themeMode", 0),
             outputPath = finalPath,
             format = prefs.getString("format", "MARKDOWN") ?: "MARKDOWN",
             exportMode = savedMode,
-            promptMode = (prefs.getString("promptMode", "TUB_PY") ?: "TUB_PY").let { m ->
-                if (m == "GENERAL" || m == "ADVANCED") "TUB_PY" else m
-            },
+            promptMode = loadedPromptMode,
             customPromptPath = prefs.getString("customPromptPath", "") ?: "",
             softExcludeRules = softRules,
             hardExcludeRules = hardRules,
@@ -981,8 +989,7 @@ class MainViewModel : ViewModel() {
                             exportMode = sJson.optString("exportMode", cur.exportMode),
                             promptMode = when (val pm = sJson.optString("promptMode", cur.promptMode)) {
                     "TUB_STYLE" -> "TUB_GD"
-                    "APP_TUB" -> "TUB_APP"
-                    "GENERAL", "ADVANCED" -> "TUB_PY"
+                    "APP_TUB", "TUB_APP", "GENERAL", "ADVANCED" -> "TUB_PY"
                     else -> pm
                 },
                             customPromptPath = sJson.optString("customPromptPath", cur.customPromptPath),

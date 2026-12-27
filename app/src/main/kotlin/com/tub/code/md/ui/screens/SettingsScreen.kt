@@ -113,6 +113,44 @@ fun SettingsScreen(
     var showInvalidPromptPathDialog by remember { mutableStateOf(false) }
     var invalidPathValue by remember { mutableStateOf("") }
     var showFileTreePreviewDialog by remember { mutableStateOf(false) }
+    var showTubAppNotice by remember { mutableStateOf(false) }
+    if (showTubAppNotice) {
+        val noticeCtx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showTubAppNotice = false },
+            title = { Text("TUB_APP 暂未开放") },
+            text = {
+                Column {
+                    Text("提示词正在研究，可以先使用 TUB_PY。", fontSize = 14.sp, lineHeight = 20.sp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("好想法反馈 ", fontSize = 14.sp)
+                        Text(
+                            "3952564365@qq.com",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable {
+                                try {
+                                    noticeCtx.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_SENDTO,
+                                            android.net.Uri.parse("mailto:3952564365@qq.com")
+                                        )
+                                    )
+                                } catch (e: Exception) {
+                                    // 没有邮件客户端时忽略
+                                }
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTubAppNotice = false }) { Text("确定") }
+            }
+        )
+    }
     var showFormatHelpDialog by remember { mutableStateOf(false) }
     if (showFormatHelpDialog) {
         AlertDialog(
@@ -888,8 +926,13 @@ fun SettingsScreen(
                         val isSelected = (settings.promptMode == option.id)
                         Row(
                             modifier = Modifier.fillMaxWidth().selectable(selected = isSelected, onClick = {
-                                onUpdateSettings { it.copy(promptMode = option.id) }
-                                showPromptDialog = false
+                                if (option.id == "TUB_APP") {
+                                    showPromptDialog = false
+                                    showTubAppNotice = true
+                                } else {
+                                    onUpdateSettings { it.copy(promptMode = option.id) }
+                                    showPromptDialog = false
+                                }
                             }).padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
