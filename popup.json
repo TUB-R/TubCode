@@ -3,6 +3,7 @@
   "enabled": true,
   "title": "公告",
   "content": "欢迎使用 TUB_Code。\n\n遇到问题可以去 GitHub 反馈。",
+  "toast": "远程弹窗：有新公告",
   "dismissible": true,
   "buttonCountdown": 2,
   "options": [

@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
  *
  * 远端数据来源：仓库根目录 popup.json，只走 gh-proxy：
  *   https://gh-proxy.org/https://raw.githubusercontent.com/TUB-R/TubCode/main/popup.json
- * fetch() 返回 FetchResult：Show 就弹；Skip 不弹并把 message 用 Toast 提示（获取失败 / 云端关闭 / 已不再提醒）。
+ * fetch() 返回 FetchResult：Show 就弹（toast 非空时同时 Toast）；Skip 不弹并 Toast message；Silent 不弹也不提示。
  *
  * popup.json 结构：
  * {
@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
  *   "enabled": true,                // false 不弹
  *   "title": "提示",
  *   "content": "……",                // 字符串或字符串数组
+ *   "toast": "……",                  // 可选：弹窗出现时同时 Toast 的提示文字
  *   "dismissible": true,            // 点空白处 / 返回键能否关闭
  *   "buttonCountdown": 0,           // 按钮倒计时秒数，0 = 不倒计时
  *   "options": [
@@ -69,13 +70,15 @@ object RemotePopup {
         val content: String,
         val options: List<PopupOption>,
         val dismissible: Boolean = true,
-        val countdownSeconds: Int = 0
+        val countdownSeconds: Int = 0,
+        val toast: String = ""
     )
 
-    /** 拉取结果：Show = 要弹的弹窗；Skip = 不弹，message 用来 Toast 提示 */
+    /** 拉取结果：Show = 要弹的弹窗；Skip = 不弹并 Toast；Silent = 不弹也不提示 */
     sealed class FetchResult {
         data class Show(val popup: Popup) : FetchResult()
         data class Skip(val message: String) : FetchResult()
+        object Silent : FetchResult()
     }
 
     /**
@@ -85,21 +88,22 @@ object RemotePopup {
     suspend fun fetch(context: Context): FetchResult = withContext(Dispatchers.IO) {
         try {
             val raw = httpGet(POPUP_JSON_URL)
-                ?: return@withContext FetchResult.Skip("远程弹窗：获取失败")
+                ?: return@withContext FetchResult.Skip("远程弹窗无法解析")
 
             val trimmed = raw.trim().removePrefix("\uFEFF").trim()
             if (!trimmed.startsWith("{")) {
-                return@withContext FetchResult.Skip("远程弹窗：云端内容无效")
+                return@withContext FetchResult.Skip("远程弹窗无法解析")
             }
             val json = JSONObject(trimmed)
 
+            // 云端主动关闭弹窗：不弹也不提示
             if (!json.optBoolean("enabled", true)) {
-                return@withContext FetchResult.Skip("远程弹窗：云端已关闭")
+                return@withContext FetchResult.Silent
             }
 
             val id = json.optString("id", "").trim()
             if (id.isEmpty()) {
-                return@withContext FetchResult.Skip("远程弹窗：未配置 id")
+                return@withContext FetchResult.Skip("远程弹窗无法解析")
             }
 
             val prefs = context.applicationContext
@@ -108,7 +112,7 @@ object RemotePopup {
 
             // 这个 id 已经点过“不再提醒” → 不弹
             if (dismissedId == id) {
-                return@withContext FetchResult.Skip("远程弹窗：该弹窗已不再提醒")
+                return@withContext FetchResult.Skip("不再提醒-弹窗未变动")
             }
 
             // 云端 id 变了 → 清掉旧记录，重新弹
@@ -118,7 +122,7 @@ object RemotePopup {
 
             FetchResult.Show(parse(json, id))
         } catch (e: Exception) {
-            FetchResult.Skip("远程弹窗：获取失败")
+            FetchResult.Skip("远程弹窗无法解析")
         }
     }
 
@@ -164,13 +168,16 @@ object RemotePopup {
             options.add(PopupOption("知道了", Action.NONE))
         }
 
+        val toast = json.optString("toast", "").trim()
+
         return Popup(
             id = id,
             title = title,
             content = content,
             options = options,
             dismissible = dismissible,
-            countdownSeconds = countdown
+            countdownSeconds = countdown,
+            toast = toast
         )
     }
 

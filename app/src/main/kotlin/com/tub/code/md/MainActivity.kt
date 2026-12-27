@@ -130,12 +130,20 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 when (val result = com.tub.code.md.utils.RemotePopup.fetch(context)) {
                     is com.tub.code.md.utils.RemotePopup.FetchResult.Show -> {
+                        if (result.popup.toast.isNotBlank()) {
+                            android.widget.Toast.makeText(
+                                context, result.popup.toast, android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                         remotePopup = result.popup
                     }
                     is com.tub.code.md.utils.RemotePopup.FetchResult.Skip -> {
                         android.widget.Toast.makeText(
                             context, result.message, android.widget.Toast.LENGTH_SHORT
                         ).show()
+                    }
+                    com.tub.code.md.utils.RemotePopup.FetchResult.Silent -> {
+                        // 云端主动关闭：不弹也不提示
                     }
                 }
             }
