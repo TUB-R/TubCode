@@ -188,8 +188,8 @@ class MainActivity : ComponentActivity() {
                             tint = MaterialTheme.colorScheme.error
                         )
                     },
-                    title = { Text("❌出现了一些问题") },
-                    text = { Text("你已经把这条公告设为「不再提醒」了。\n\n确认查看会清除这个状态，并重新显示公告。") },
+                    title = { Text("你设置了不再提醒") },
+                    text = { Text("确认查看会清理不再提醒状态，下次打开 App 会弹远程弹窗哦~") },
                     confirmButton = {
                         TextButton(onClick = {
                             showAnnouncementConfirm = false
@@ -217,15 +217,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val locked = countdownLeft > 0
-                val buttonLabel: (String) -> String = { text ->
-                    if (locked) "$text (${countdownLeft}s)" else text
-                }
                 AlertDialog(
                     onDismissRequest = { if (popup.dismissible && !locked) remotePopup = null },
                     title = { Text(popup.title) },
                     text = {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                             Text(popup.content, fontSize = 13.sp, lineHeight = 19.sp)
+                            if (popup.countdownSeconds > 0) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = if (locked) "⏳ ${countdownLeft} 秒后可点击按钮" else " ",
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     },
                     confirmButton = {
@@ -236,7 +244,7 @@ class MainActivity : ComponentActivity() {
                                     performPopupOption(context, popup.fingerprint, opt)
                                     remotePopup = null
                                 }
-                            ) { Text(buttonLabel(opt.text)) }
+                            ) { Text(opt.text) }
                         }
                     },
                     dismissButton = {
@@ -250,7 +258,7 @@ class MainActivity : ComponentActivity() {
                                             performPopupOption(context, popup.fingerprint, opt)
                                             remotePopup = null
                                         }
-                                    ) { Text(buttonLabel(opt.text)) }
+                                    ) { Text(opt.text) }
                                 }
                             }
                         }
