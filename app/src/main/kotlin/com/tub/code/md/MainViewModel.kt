@@ -777,6 +777,43 @@ class MainViewModel : ViewModel() {
         return deleted
     }
 
+    /**
+     * 导入配置后，把历史记录里所有条目都在 App 的「应用内部存储」重新落一份实际文件，
+     * 内容用历史记录里的完整全文，并把条目路径改成应用内部目录，之后清理历史能按正常内部文件删除并计数。
+     */
+    private fun materializeHistoryAsInternal(context: Context, list: List<ExportResult>): List<ExportResult> {
+        if (list.isEmpty()) return list
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        if (!dir.exists()) dir.mkdirs()
+        val usedNames = mutableSetOf<String>()
+        return list.mapIndexed { index, item ->
+            try {
+                var safeName = File(item.fileName).name.ifBlank {
+                    "history_${item.timestamp}_$index.md"
+                }
+                if (safeName in usedNames || File(dir, safeName).exists() && item.filePath != dir.absolutePath) {
+                    val dot = safeName.lastIndexOf('.')
+                    val base = if (dot > 0) safeName.substring(0, dot) else safeName
+                    val ext = if (dot > 0) safeName.substring(dot) else ""
+                    var n = 2
+                    var candidate = "${base}_$n$ext"
+                    while (candidate in usedNames || File(dir, candidate).exists()) {
+                        n++
+                        candidate = "${base}_$n$ext"
+                    }
+                    safeName = candidate
+                }
+                usedNames.add(safeName)
+                val file = File(dir, safeName)
+                file.writeText("\uFEFF${item.fullText}")
+                item.copy(fileName = safeName, filePath = dir.absolutePath)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                item
+            }
+        }
+    }
+
     fun clearHistory(onResult: (String) -> Unit) {
         val deletedInternalCount = deleteInternalHistoryFiles(historyList.value)
         historyList.value = emptyList()
@@ -1260,15 +1297,17 @@ class MainViewModel : ViewModel() {
                             failedCount++
                         }
                     }
+                    // 导入后的历史记录全部转成应用内部文件：在应用内部目录重新创建对应文件并保存完整全文
+                    val internalList = materializeHistoryAsInternal(context, list)
                     // 按配置覆盖历史：不在新历史里的旧内部原文件同步清理（延迟导入等确认后清理）
-                    val newKeys = list.map { it.filePath to it.fileName }.toSet()
+                    val newKeys = internalList.map { it.filePath to it.fileName }.toSet()
                     if (!deferApply) deleteInternalHistoryFiles(historyList.value, keep = newKeys)
-                    historyList.value = list
+                    historyList.value = internalList
                     if (!deferApply) {
-                        if (list.isEmpty()) {
+                        if (internalList.isEmpty()) {
                             if (historyFile.exists()) historyFile.delete()
                         } else {
-                            saveHistoryToDisk(list)
+                            saveHistoryToDisk(internalList)
                         }
                     }
                     historySuccessCount = list.size
