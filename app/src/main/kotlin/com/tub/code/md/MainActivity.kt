@@ -179,11 +179,7 @@ class MainActivity : ComponentActivity() {
                                 enabled = !locked,
                                 onClick = {
                                     performPopupOption(context, popup.fingerprint, opt)
-                                    if (popup.dismissible ||
-                                        opt.action == com.tub.code.md.utils.RemotePopup.Action.NEVER
-                                    ) {
-                                        remotePopup = null
-                                    }
+                                    remotePopup = null
                                 }
                             ) { Text(buttonLabel(opt.text)) }
                         }
@@ -197,11 +193,7 @@ class MainActivity : ComponentActivity() {
                                         enabled = !locked,
                                         onClick = {
                                             performPopupOption(context, popup.fingerprint, opt)
-                                            if (popup.dismissible ||
-                                                opt.action == com.tub.code.md.utils.RemotePopup.Action.NEVER
-                                            ) {
-                                                remotePopup = null
-                                            }
+                                            remotePopup = null
                                         }
                                     ) { Text(buttonLabel(opt.text)) }
                                 }

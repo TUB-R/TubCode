@@ -138,7 +138,7 @@ object RemotePopup {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         val bytes = md.digest(text.toByteArray(Charsets.UTF_8))
         val sb = StringBuilder(bytes.size * 2)
-        for (b in bytes) sb.append(String.format("%02x", b))
+        for (b in bytes) sb.append(String.format(java.util.Locale.US, "%02x", b))
         return sb.toString()
     }
 
