@@ -570,8 +570,8 @@ fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}
             val exportDetail by viewModel.globalDetail.collectAsState()
             if (tree != null) {
                 // 全局软排除要包含默认软排除（.png / .mp3 等），否则预览里的眼睛默认不带斜杠
-                val effGlobalSoft = remember(settings.softExcludeRules, settings.disabledDefaultSoftRules) {
-                    settings.softExcludeRules + com.tub.code.md.utils.SourceMergeUtils.activeDefaultSoft()
+                val effGlobalSoft = remember(settings.softExcludeRules) {
+                    settings.softExcludeRules
                 }
                 com.tub.code.md.ui.screens.FileTreePreviewScreen(
                     projectName = name,

@@ -113,7 +113,7 @@ fun SettingsScreen(
     var showPromptPreviewDialog by remember { mutableStateOf(false) }
     var previewPromptMode by remember { mutableStateOf("TUB_PY") }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
-    var ruleToDelete by remember { mutableStateOf<Triple<String, Boolean, Boolean>?>(null) }
+    var ruleToDelete by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var showBuiltinSoft by remember { mutableStateOf(false) }
     var showBuiltinHard by remember { mutableStateOf(false) }
 
@@ -570,21 +570,15 @@ fun SettingsScreen(
     }
 
     if (showDeleteConfirmDialog && ruleToDelete != null) {
-        val (rule, isHard, isBuiltin) = ruleToDelete!!
+        val (rule, isHard) = ruleToDelete!!
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text("确认删除") },
             text = { Text("是否删除${if (isHard) "重排除" else "软排除"}规则：\n$rule ？") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (isBuiltin) {
-                        // 删除内置规则 = 停用（扫描时不再应用）
-                        if (isHard) onUpdateSettings { it.copy(disabledDefaultHardRules = it.disabledDefaultHardRules + rule) }
-                        else onUpdateSettings { it.copy(disabledDefaultSoftRules = it.disabledDefaultSoftRules + rule) }
-                    } else {
-                        if (isHard) onUpdateSettings { it.copy(hardExcludeRules = it.hardExcludeRules - rule) }
-                        else onUpdateSettings { it.copy(softExcludeRules = it.softExcludeRules - rule) }
-                    }
+                    if (isHard) onUpdateSettings { it.copy(hardExcludeRules = it.hardExcludeRules - rule) }
+                    else onUpdateSettings { it.copy(softExcludeRules = it.softExcludeRules - rule) }
                     showDeleteConfirmDialog = false
                     ruleToDelete = null
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
@@ -844,9 +838,8 @@ fun SettingsScreen(
                     }
 
                     val illegalChars = "\\:*?\"<>|"
-                    // 已停用的内置规则不算已存在，用户手动添加回来即可重新启用
-                    val existingHard = SourceMergeUtils.activeDefaultHard() + settings.hardExcludeRules
-                    val existingSoft = SourceMergeUtils.activeDefaultSoft() + settings.softExcludeRules
+                    val existingHard = settings.hardExcludeRules
+                    val existingSoft = settings.softExcludeRules
 
                     val validRules = mutableListOf<String>()
                     val skippedCount = intArrayOf(0)
@@ -1575,6 +1568,14 @@ if (settings.exportMode != "FULL_EXPORT") {
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
 
+                    // 内置默认规则（匹配默认映射表）在收起时隐藏，展开后显示；其余用户规则始终显示
+                    val softRulesAll = settings.softExcludeRules
+                    val builtinSoftRules = softRulesAll.filter { r ->
+                        val key = if (r.startsWith(".")) r.lowercase() else "." + r.lowercase()
+                        SourceMergeUtils.DEFAULT_SOFT_EXTS.contains(key)
+                    }
+                    val customSoftRules = softRulesAll - builtinSoftRules.toSet()
+
                     Text("软排除 (保留路径，省略内容)", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         BuiltinRulesToggleChip(
@@ -1584,20 +1585,26 @@ if (settings.exportMode != "FULL_EXPORT") {
                             onClick = { showBuiltinSoft = !showBuiltinSoft }
                         )
                         if (showBuiltinSoft) {
-                            (SourceMergeUtils.DEFAULT_SOFT_EXTS - settings.disabledDefaultSoftRules).forEach { ext ->
+                            builtinSoftRules.forEach { ext ->
                                 ExcludeRuleChip(label = ext, isHard = false) {
-                                    ruleToDelete = Triple(ext, false, true); showDeleteConfirmDialog = true
+                                    ruleToDelete = Pair(ext, false); showDeleteConfirmDialog = true
                                 }
                             }
                         }
-                        settings.softExcludeRules.forEach { ext ->
+                        customSoftRules.forEach { ext ->
                             ExcludeRuleChip(label = ext, isHard = false) {
-                                ruleToDelete = Triple(ext, false, false); showDeleteConfirmDialog = true
+                                ruleToDelete = Pair(ext, false); showDeleteConfirmDialog = true
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
+
+                    val hardRulesAll = settings.hardExcludeRules
+                    val builtinHardRules = hardRulesAll.filter { r ->
+                        r.removeSuffix("/") in SourceMergeUtils.DEFAULT_HARD_DIRS
+                    }
+                    val customHardRules = hardRulesAll - builtinHardRules.toSet()
 
                     Text("重排除 (彻底隐藏)", color = MaterialTheme.colorScheme.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1608,15 +1615,15 @@ if (settings.exportMode != "FULL_EXPORT") {
                             onClick = { showBuiltinHard = !showBuiltinHard }
                         )
                         if (showBuiltinHard) {
-                            (SourceMergeUtils.DEFAULT_HARD_DIRS - settings.disabledDefaultHardRules).forEach { dir ->
-                                ExcludeRuleChip(label = "$dir/", isHard = true) {
-                                    ruleToDelete = Triple(dir, true, true); showDeleteConfirmDialog = true
+                            builtinHardRules.forEach { ext ->
+                                ExcludeRuleChip(label = ext, isHard = true) {
+                                    ruleToDelete = Pair(ext, true); showDeleteConfirmDialog = true
                                 }
                             }
                         }
-                        settings.hardExcludeRules.forEach { ext ->
+                        customHardRules.forEach { ext ->
                             ExcludeRuleChip(label = ext, isHard = true) {
-                                ruleToDelete = Triple(ext, true, false); showDeleteConfirmDialog = true
+                                ruleToDelete = Pair(ext, true); showDeleteConfirmDialog = true
                             }
                         }
                     }

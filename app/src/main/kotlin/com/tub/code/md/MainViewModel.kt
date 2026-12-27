@@ -38,9 +38,6 @@ data class AppSettings(
     val customPromptPath: String = "",
     val softExcludeRules: Set<String> = emptySet(),
     val hardExcludeRules: Set<String> = emptySet(),
-    // 被用户停用的内置默认规则（设置页删除内置规则chip = 停用）
-    val disabledDefaultSoftRules: Set<String> = emptySet(),
-    val disabledDefaultHardRules: Set<String> = emptySet(),
     val maxFileSizeKb: Int = 100,
     val maxHistoryCount: Int = 10,
     val showGlobalFileSize: Boolean = true,
@@ -145,15 +142,22 @@ class MainViewModel : ViewModel() {
         historyFile = File(context.filesDir, "history.json")
 
         val softStr = prefs.getString("softExcludeRules", "") ?: ""
-        val softRules = if (softStr.isBlank()) emptySet() else softStr.split(",").toSet()
+        var softRules = if (softStr.isBlank()) emptySet() else softStr.split(",").toSet()
 
         val hardStr = prefs.getString("hardExcludeRules", "") ?: ""
-        val hardRules = if (hardStr.isBlank()) emptySet() else hardStr.split(",").toSet()
+        var hardRules = if (hardStr.isBlank()) emptySet() else hardStr.split(",").toSet()
 
-        val disabledSoftStr = prefs.getString("disabledDefaultSoftRules", "") ?: ""
-        val disabledSoftRules = if (disabledSoftStr.isBlank()) emptySet() else disabledSoftStr.split(",").toSet()
-        val disabledHardStr = prefs.getString("disabledDefaultHardRules", "") ?: ""
-        val disabledHardRules = if (disabledHardStr.isBlank()) emptySet() else disabledHardStr.split(",").toSet()
+        // 首次迁移：把内置默认排除规则（DEFAULT_SOFT_EXTS / DEFAULT_HARD_DIRS）作为普通规则放进用户规则集合，
+        // 之后和用户自己添加的规则完全一样，可删除、删除后不再生效；默认表仅用于设置页分组折叠显示。
+        if (!prefs.getBoolean("defaultExcludeRulesSeeded", false)) {
+            softRules = softRules + SourceMergeUtils.DEFAULT_SOFT_EXTS
+            hardRules = hardRules + SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }
+            prefs.edit()
+                .putString("softExcludeRules", softRules.joinToString(","))
+                .putString("hardExcludeRules", hardRules.joinToString(","))
+                .putBoolean("defaultExcludeRulesSeeded", true)
+                .apply()
+        }
 
         val savedPath = prefs.getString("outputPath", null)
         val finalPath = if (savedPath.isNullOrBlank()) "/storage/emulated/0/Documents/" else savedPath
@@ -183,8 +187,6 @@ class MainViewModel : ViewModel() {
             customPromptPath = prefs.getString("customPromptPath", "") ?: "",
             softExcludeRules = softRules,
             hardExcludeRules = hardRules,
-            disabledDefaultSoftRules = disabledSoftRules,
-            disabledDefaultHardRules = disabledHardRules,
             maxFileSizeKb = prefs.getInt("maxFileSizeKb", 100),
             maxHistoryCount = prefs.getInt("maxHistoryCount", 10),
             showGlobalFileSize = prefs.getBoolean("showGlobalFileSize", true),
@@ -197,50 +199,18 @@ class MainViewModel : ViewModel() {
             fileTreePreviewMode = prefs.getString("fileTreePreviewMode", "ON") ?: "ON",
             explorePrompt = prefs.getBoolean("explorePrompt", true)
         )
-        settings.value = normalizeRuleStates(loadedSettings)
+        settings.value = loadedSettings
         loadHistory()
     }
 
-    /**
-     * 内置默认规则停用/启用状态归一化：
-     * - 用户规则里出现与内置默认规则等价的规则（手动添加 / 二进制弹窗自动添加 / 导入配置）→ 视为重新启用该内置规则；
-     * - 启用的内置规则从用户规则集合里移除（避免重复显示），并从停用集合里移除。
-     * 同时把停用集合同步到 SourceMergeUtils，让扫描时不再应用被停用的默认规则。
-     */
-    private fun normalizeRuleStates(s: AppSettings): AppSettings {
-        val defaultSoft = SourceMergeUtils.DEFAULT_SOFT_EXTS
-        val defaultHard = SourceMergeUtils.DEFAULT_HARD_DIRS
-        val reinstatedSoft = s.softExcludeRules.filter { r ->
-            val key = if (r.startsWith(".")) r.lowercase() else "." + r.lowercase()
-            defaultSoft.contains(key)
-        }.toSet()
-        val reinstatedHard = s.hardExcludeRules.map { it.removeSuffix("/") }.filter { it in defaultHard }.toSet()
-        val cleanedSoft = s.softExcludeRules - reinstatedSoft
-        val cleanedHard = s.hardExcludeRules.filter { it.removeSuffix("/") !in defaultHard }.toSet()
-        val newDisabledSoft = s.disabledDefaultSoftRules - reinstatedSoft.map { r ->
-            if (r.startsWith(".")) r.lowercase() else "." + r.lowercase()
-        }.toSet()
-        // 也按原始写法匹配一次，兼容停用集合里存的是无点写法
-        val newDisabledSoft2 = newDisabledSoft - reinstatedSoft
-        val newDisabledHard = s.disabledDefaultHardRules - reinstatedHard
-        SourceMergeUtils.disabledDefaultSoft = newDisabledSoft2
-        SourceMergeUtils.disabledDefaultHard = newDisabledHard
-        return s.copy(
-            softExcludeRules = cleanedSoft,
-            hardExcludeRules = cleanedHard,
-            disabledDefaultSoftRules = newDisabledSoft2,
-            disabledDefaultHardRules = newDisabledHard
-        )
-    }
-
     fun updateSettings(update: (AppSettings) -> AppSettings) {
-        val newSettings = normalizeRuleStates(update(settings.value).let { s ->
+        val newSettings = update(settings.value).let { s ->
             if (s.androidAppMode && s.hardExcludeRules.intersect(ANDROID_HARD_EXCLUDE_RULES).isEmpty()) {
                 s.copy(androidAppMode = false)
             } else {
                 s
             }
-        })
+        }
         settings.value = newSettings
         if (::prefs.isInitialized) {
             prefs.edit().apply {
@@ -252,8 +222,6 @@ class MainViewModel : ViewModel() {
                 putString("customPromptPath", newSettings.customPromptPath)
                 putString("softExcludeRules", newSettings.softExcludeRules.joinToString(","))
                 putString("hardExcludeRules", newSettings.hardExcludeRules.joinToString(","))
-                putString("disabledDefaultSoftRules", newSettings.disabledDefaultSoftRules.joinToString(","))
-                putString("disabledDefaultHardRules", newSettings.disabledDefaultHardRules.joinToString(","))
                 putInt("maxFileSizeKb", newSettings.maxFileSizeKb)
                 putInt("maxHistoryCount", newSettings.maxHistoryCount)
                 putBoolean("showGlobalFileSize", newSettings.showGlobalFileSize)
@@ -588,8 +556,6 @@ class MainViewModel : ViewModel() {
             val cfg = settings.value
             val defaultSoft = cfg.softExcludeRules.contains(".$ext")
                 || cfg.softExcludeRules.contains(ext)
-                || SourceMergeUtils.activeDefaultSoft().contains(".$ext")
-                || SourceMergeUtils.activeDefaultSoft().contains(ext)
             val file = SelectedFile(
                 uri = uri,
                 name = name,
@@ -824,8 +790,6 @@ class MainViewModel : ViewModel() {
                     put("customPromptPath", s.customPromptPath)
                     put("softExcludeRules", JSONArray(s.softExcludeRules.toList()))
                     put("hardExcludeRules", JSONArray(s.hardExcludeRules.toList()))
-                    put("disabledDefaultSoftRules", JSONArray(s.disabledDefaultSoftRules.toList()))
-                    put("disabledDefaultHardRules", JSONArray(s.disabledDefaultHardRules.toList()))
                     put("maxFileSizeKb", s.maxFileSizeKb)
                     put("maxHistoryCount", s.maxHistoryCount)
                     put("showGlobalFileSize", s.showGlobalFileSize)
@@ -953,11 +917,10 @@ class MainViewModel : ViewModel() {
 
                 val sJson = root.optJSONObject("settings")
                 if (sJson != null) {
-                    settingsTotalCount = 21
+                    settingsTotalCount = 19
                     val knownSettingsKeys = setOf(
                         "themeMode", "outputPath", "format", "exportMode", "promptMode",
                         "customPromptPath", "softExcludeRules", "hardExcludeRules",
-                        "disabledDefaultSoftRules", "disabledDefaultHardRules",
                         "maxFileSizeKb", "maxHistoryCount", "showGlobalFileSize",
                         "onboardingCompleted", "customPrompts", "selectedCustomPromptId",
                         "androidAppMode", "preferredMode", "configPlatform", "fileTreePreviewMode",
@@ -977,8 +940,6 @@ class MainViewModel : ViewModel() {
                             "customPromptPath" to "字符串",
                             "softExcludeRules" to "数组",
                             "hardExcludeRules" to "数组",
-                            "disabledDefaultSoftRules" to "数组",
-                            "disabledDefaultHardRules" to "数组",
                             "maxFileSizeKb" to "数字",
                             "maxHistoryCount" to "数字",
                             "showGlobalFileSize" to "布尔",
@@ -998,7 +959,7 @@ class MainViewModel : ViewModel() {
                             val ok = when (key) {
                                 "themeMode", "maxFileSizeKb", "maxHistoryCount" -> v is Number
                                 "showGlobalFileSize", "onboardingCompleted", "androidAppMode", "explorePrompt" -> v is Boolean
-                                "softExcludeRules", "hardExcludeRules", "disabledDefaultSoftRules", "disabledDefaultHardRules", "customPrompts" -> v is JSONArray
+                                "softExcludeRules", "hardExcludeRules", "customPrompts" -> v is JSONArray
                                 else -> v is String
                             }
                             if (ok) settingsSuccessCount++
@@ -1045,8 +1006,6 @@ class MainViewModel : ViewModel() {
                             customPromptPath = sJson.optString("customPromptPath", cur.customPromptPath),
                             softExcludeRules = parseSet("softExcludeRules", cur.softExcludeRules),
                             hardExcludeRules = parseSet("hardExcludeRules", cur.hardExcludeRules),
-                            disabledDefaultSoftRules = parseSet("disabledDefaultSoftRules", cur.disabledDefaultSoftRules),
-                            disabledDefaultHardRules = parseSet("disabledDefaultHardRules", cur.disabledDefaultHardRules),
                             maxFileSizeKb = sJson.optInt("maxFileSizeKb", cur.maxFileSizeKb),
                             maxHistoryCount = sJson.optInt("maxHistoryCount", cur.maxHistoryCount),
                             showGlobalFileSize = sJson.optBoolean("showGlobalFileSize", cur.showGlobalFileSize),
@@ -1059,13 +1018,13 @@ class MainViewModel : ViewModel() {
                 explorePrompt = sJson.optBoolean("explorePrompt", cur.explorePrompt)
                         )
                         if (deferApply) {
-                            settings.value = normalizeRuleStates(newSettings.let { s ->
+                            settings.value = newSettings.let { s ->
                                 if (s.androidAppMode && s.hardExcludeRules.intersect(ANDROID_HARD_EXCLUDE_RULES).isEmpty()) {
                                     s.copy(androidAppMode = false)
                                 } else {
                                     s
                                 }
-                            })
+                            }
                         } else {
                             updateSettings { newSettings }
                         }

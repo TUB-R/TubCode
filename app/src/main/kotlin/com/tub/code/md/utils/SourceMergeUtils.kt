@@ -22,18 +22,6 @@ object SourceMergeUtils {
         ".so", ".dylib", ".a", ".lib", ".o"
     )
 
-    // 用户停用的内置默认规则（设置页删掉内置规则即停用；手动/二进制自动重新添加同名规则即恢复启用）
-    @Volatile
-    var disabledDefaultSoft: Set<String> = emptySet()
-    @Volatile
-    var disabledDefaultHard: Set<String> = emptySet()
-
-    /** 当前生效的内置默认软排除（默认集合 - 已停用） */
-    fun activeDefaultSoft(): Set<String> = DEFAULT_SOFT_EXTS - disabledDefaultSoft
-
-    /** 当前生效的内置默认重排除（默认集合 - 已停用） */
-    fun activeDefaultHard(): Set<String> = DEFAULT_HARD_DIRS - disabledDefaultHard
-
     // 已知纯文本扩展名：扫描时跳过二进制检测，直接视为文本
     // 注意：这里是"跳过检测"不是"强制包含"，软排除规则优先级更高
     val KNOWN_TEXT_EXTS = setOf(
@@ -135,7 +123,7 @@ object SourceMergeUtils {
         val rootNode = FileNode(rootDoc.name ?: "Project", true, rootDoc.uri, 0, rootDoc)
         val tmpHardSet = temporaryHardExcludes.toSet()
 
-        val mergedSoftExcludes = softExcludes + activeDefaultSoft() + temporarySoftExcludes
+        val mergedSoftExcludes = softExcludes + temporarySoftExcludes
         val binaryFiles = mutableListOf<String>()
 
         val totalFilesForProgress = fastCountFiles(rootDoc, hardExcludes, tmpHardSet)
@@ -148,7 +136,7 @@ object SourceMergeUtils {
                 val childName = child.name ?: ""
                 val relPath = if (parentPath.isEmpty()) childName else "$parentPath/$childName"
                 if (child.isDirectory) {
-                    val isHardDir = activeDefaultHard().contains(childName)
+                    val isHardDir = false
                         || hardExcludes.contains(childName)
                         || hardExcludes.contains("$childName/")
                         || tmpHardSet.contains(relPath)
@@ -203,7 +191,7 @@ object SourceMergeUtils {
         detectBinary: Boolean = true
     ): ScanStructureResult? {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
-        val mergedSoft = softExcludes + activeDefaultSoft()
+        val mergedSoft = softExcludes
         val binaryFiles = mutableListOf<String>()
         val root = com.tub.code.md.FileTreeItem(
             name = rootDoc.name ?: "Project",
@@ -216,7 +204,7 @@ object SourceMergeUtils {
                 val childName = child.name ?: ""
                 val relPath = if (parentPath.isEmpty()) childName else "$parentPath/$childName"
                 if (child.isDirectory) {
-                    val isHardDir = activeDefaultHard().contains(childName)
+                    val isHardDir = false
                         || hardExcludes.contains(childName)
                         || hardExcludes.contains("$childName/")
                     if (!isHardDir) {
@@ -268,7 +256,7 @@ object SourceMergeUtils {
         detectBinary: Boolean = true
     ): ScanStructureResult? {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
-        val mergedSoft = softExcludes + activeDefaultSoft()
+        val mergedSoft = softExcludes
         val binaryFiles = mutableListOf<String>()
         val root = com.tub.code.md.FileTreeItem(
             name = rootDoc.name ?: "Project",
@@ -283,7 +271,7 @@ object SourceMergeUtils {
             val childName = child.name ?: ""
             val relPath = childName
             if (child.isDirectory) {
-                val isHardDir = activeDefaultHard().contains(childName)
+                val isHardDir = false
                     || hardExcludes.contains(childName)
                     || hardExcludes.contains("$childName/")
                 if (!isHardDir) {
@@ -336,7 +324,7 @@ object SourceMergeUtils {
         onFileStart: ((currentFile: String) -> Unit)? = null,
         forceIncludePaths: Set<String> = emptySet()
     ): ScanResult {
-        val mergedSoft = softExcludes + activeDefaultSoft() + temporarySoftExcludes
+        val mergedSoft = softExcludes + temporarySoftExcludes
         val binaryFiles = mutableListOf<String>()
         val version = detectGodotVersion(context, preparedRoot)
         val content = buildOutput(
@@ -380,7 +368,7 @@ object SourceMergeUtils {
         }
         if (!current.isDirectory) return null
 
-        val mergedSoft = softExcludes + activeDefaultSoft()
+        val mergedSoft = softExcludes
         val children = mutableListOf<com.tub.code.md.FileTreeItem>()
         val binaryFiles = mutableListOf<String>()
 
@@ -388,7 +376,7 @@ object SourceMergeUtils {
             val childName = child.name ?: ""
             val relPath = if (parentRelPath.isEmpty()) childName else "$parentRelPath/$childName"
             if (child.isDirectory) {
-                val isHardDir = activeDefaultHard().contains(childName)
+                val isHardDir = false
                     || hardExcludes.contains(childName)
                     || hardExcludes.contains("$childName/")
                 if (!isHardDir) {
@@ -461,7 +449,7 @@ object SourceMergeUtils {
                 val childName = child.name ?: ""
                 val relPath = if (parentPath.isEmpty()) childName else "$parentPath/$childName"
                 if (child.isDirectory) {
-                    val isHardDir = activeDefaultHard().contains(childName)
+                    val isHardDir = false
                         || hardExcludes.contains(childName)
                         || hardExcludes.contains("$childName/")
                         || tmpHardSet.contains(relPath)
@@ -733,7 +721,7 @@ object SourceMergeUtils {
                         xmlFileIndex++
                         val relPath = if (path.isEmpty()) node.name else "$path/${node.name}"
                         val ext = node.name.substringAfterLast(".").lowercase()
-                        val mergedSoftExcludes = softExcludes + activeDefaultSoft()
+                        val mergedSoftExcludes = softExcludes
                         val isForceInc = isForceIncluded(relPath, forceIncludePaths)
                         val isSoftFiltered = !isForceInc && (
                             mergedSoftExcludes.contains(".$ext")
@@ -825,7 +813,7 @@ object SourceMergeUtils {
                     onFileStart?.invoke(relPath)
                     val ext = node.name.substringAfterLast(".").lowercase()
                     val isForceInc = isForceIncluded(relPath, forceIncludePaths)
-                    val mergedSoftExcludes = softExcludes + activeDefaultSoft()
+                    val mergedSoftExcludes = softExcludes
                     val isSoftFiltered = !isForceInc && (
                         mergedSoftExcludes.contains(".$ext")
                             || mergedSoftExcludes.contains(ext)
