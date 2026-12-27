@@ -181,6 +181,13 @@ class MainActivity : ComponentActivity() {
             if (showAnnouncementConfirm) {
                 AlertDialog(
                     onDismissRequest = { showAnnouncementConfirm = false },
+                    icon = {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    },
                     title = { Text("❌出现了一些问题") },
                     text = { Text("你已经把这条公告设为「不再提醒」了。\n\n确认查看会清除这个状态，并重新显示公告。") },
                     confirmButton = {
