@@ -1577,49 +1577,23 @@ if (settings.exportMode != "FULL_EXPORT") {
 
                     Text("软排除 (保留路径，省略内容)", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 内置默认软排除：第一个选项，可展开/收起，展开后可直接删除
-                        InputChip(
-                            selected = false,
-                            onClick = { showBuiltinSoft = !showBuiltinSoft },
-                            label = { Text(if (showBuiltinSoft) "收起默认软排除" else "展开默认软排除", fontSize = 12.sp) },
-                            colors = InputChipDefaults.inputChipColors(
-                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f),
-                                labelColor = MaterialTheme.colorScheme.primary
-                            ),
-                            trailingIcon = {
-                                Icon(
-                                    Icons.Default.ArrowDropDown,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp).rotate(if (showBuiltinSoft) -90f else 0f),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                        BuiltinRulesToggleChip(
+                            expanded = showBuiltinSoft,
+                            text = if (showBuiltinSoft) "收起默认软排除" else "展开默认软排除",
+                            isHard = false,
+                            onClick = { showBuiltinSoft = !showBuiltinSoft }
                         )
                         if (showBuiltinSoft) {
                             (SourceMergeUtils.DEFAULT_SOFT_EXTS - settings.disabledDefaultSoftRules).forEach { ext ->
-                                InputChip(
-                                    selected = false,
-                                    onClick = { ruleToDelete = Triple(ext, false, true); showDeleteConfirmDialog = true },
-                                    label = { Text(ext, fontSize = 12.sp) },
-                                    colors = InputChipDefaults.inputChipColors(
-                                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                                        labelColor = MaterialTheme.colorScheme.primary
-                                    ),
-                                    trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary) }
-                                )
+                                ExcludeRuleChip(label = ext, isHard = false) {
+                                    ruleToDelete = Triple(ext, false, true); showDeleteConfirmDialog = true
+                                }
                             }
                         }
                         settings.softExcludeRules.forEach { ext ->
-                            InputChip(
-                                selected = false, 
-                                onClick = { ruleToDelete = Triple(ext, false, false); showDeleteConfirmDialog = true },
-                                label = { Text(ext, fontSize = 12.sp) },
-                                colors = InputChipDefaults.inputChipColors(
-                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                                    labelColor = MaterialTheme.colorScheme.primary
-                                ),
-                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary) }
-                            )
+                            ExcludeRuleChip(label = ext, isHard = false) {
+                                ruleToDelete = Triple(ext, false, false); showDeleteConfirmDialog = true
+                            }
                         }
                     }
 
@@ -1627,51 +1601,25 @@ if (settings.exportMode != "FULL_EXPORT") {
 
                     Text("重排除 (彻底隐藏)", color = MaterialTheme.colorScheme.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InputChip(
-                            selected = false,
-                            onClick = { showBuiltinHard = !showBuiltinHard },
-                            label = { Text(if (showBuiltinHard) "收起默认重排除" else "展开默认重排除", fontSize = 12.sp) },
-                            colors = InputChipDefaults.inputChipColors(
-                                containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.05f),
-                                labelColor = MaterialTheme.colorScheme.error
-                            ),
-                            trailingIcon = {
-                                Icon(
-                                    Icons.Default.ArrowDropDown,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp).rotate(if (showBuiltinHard) -90f else 0f),
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            }
+                        BuiltinRulesToggleChip(
+                            expanded = showBuiltinHard,
+                            text = if (showBuiltinHard) "收起默认重排除" else "展开默认重排除",
+                            isHard = true,
+                            onClick = { showBuiltinHard = !showBuiltinHard }
                         )
                         if (showBuiltinHard) {
                             (SourceMergeUtils.DEFAULT_HARD_DIRS - settings.disabledDefaultHardRules).forEach { dir ->
-                                InputChip(
-                                    selected = false,
-                                    onClick = { ruleToDelete = Triple(dir, true, true); showDeleteConfirmDialog = true },
-                                    label = { Text("$dir/", fontSize = 12.sp) },
-                                    colors = InputChipDefaults.inputChipColors(
-                                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
-                                        labelColor = MaterialTheme.colorScheme.error
-                                    ),
-                                    trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error) }
-                                )
+                                ExcludeRuleChip(label = "$dir/", isHard = true) {
+                                    ruleToDelete = Triple(dir, true, true); showDeleteConfirmDialog = true
+                                }
                             }
                         }
                         settings.hardExcludeRules.forEach { ext ->
-                            InputChip(
-                                selected = false, 
-                                onClick = { ruleToDelete = Triple(ext, true, false); showDeleteConfirmDialog = true },
-                                label = { Text(ext, fontSize = 12.sp) },
-                                colors = InputChipDefaults.inputChipColors(
-                                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
-                                    labelColor = MaterialTheme.colorScheme.error
-                                ),
-                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error) }
-                            )
+                            ExcludeRuleChip(label = ext, isHard = true) {
+                                ruleToDelete = Triple(ext, true, false); showDeleteConfirmDialog = true
+                            }
                         }
                     }
-
                     Spacer(modifier = Modifier.height(16.dp))
                     
                     OutlinedButton(
