@@ -9,7 +9,6 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -48,7 +47,6 @@ fun OnboardingScreen(
     val activity = context as? ComponentActivity
 
     var selectedMode by remember { mutableStateOf<String?>(null) }
-    var selectedPreferredMode by remember { mutableStateOf("GENERAL") }
     var tempPath by remember {
         mutableStateOf(
             if (settings.outputPath == "APP_INTERNAL_STORAGE") "/storage/emulated/0/Documents/"
@@ -268,61 +266,6 @@ fun OnboardingScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // 主要使用的模式习惯
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Star,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        "主要使用的模式习惯",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "选择后自动套用对应的提示词模式。不选则默认为通用模式（TUB_PY）。",
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PreferredModeCard(
-                        title = "Godot",
-                        desc = "Godot 游戏项目",
-                        selected = selectedPreferredMode == "GODOT",
-                        onClick = {
-                            selectedPreferredMode = if (selectedPreferredMode == "GODOT") "GENERAL" else "GODOT"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    PreferredModeCard(
-                        title = "App",
-                        desc = "Android 应用",
-                        selected = selectedPreferredMode == "APP",
-                        onClick = {
-                            selectedPreferredMode = if (selectedPreferredMode == "APP") "GENERAL" else "APP"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
         // 配置导入区
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -471,7 +414,7 @@ fun OnboardingScreen(
             onClick = {
                 val mode = selectedMode ?: return@Button
                 val path = if (mode == "internal") "APP_INTERNAL_STORAGE" else tempPath
-                onComplete(path, selectedPreferredMode, importResult != null && importResult!!.successCount > 0)
+                onComplete(path, "GENERAL", importResult != null && importResult!!.successCount > 0)
             },
             enabled = selectedMode != null,
             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -488,84 +431,3 @@ fun OnboardingScreen(
     }
 }
 
-@Composable
-private fun PreferredModeCard(
-    title: String,
-    desc: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.clickable { onClick() },
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent
-        ),
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                desc,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                textAlign = TextAlign.Center,
-                lineHeight = 14.sp
-            )
-        }
-    }
-}
-
-@Composable
-private fun ModeOption(
-    title: String,
-    desc: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.clickable { onClick() },
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent
-        ),
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                desc,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                textAlign = TextAlign.Center,
-                lineHeight = 16.sp
-            )
-        }
-    }
-}
-
-private fun checkStoragePermission(context: Context): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-    }
-}

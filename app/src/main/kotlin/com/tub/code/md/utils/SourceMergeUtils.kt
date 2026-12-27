@@ -669,7 +669,7 @@ object SourceMergeUtils {
                     }
                 }
                 rootNode.children.sortedBy { it.name.lowercase() }.forEach { extractConfigs(it, "") }
-                sb.append("  </files>\n</project>")
+                sb.append("  </files>\n")
             } else {
                 sb.append("# 项目配置 (核心设置文件)\n\n> 生成时间: $date\n\n")
                 fun extractConfigs(node: FileNode, path: String) {
@@ -700,6 +700,7 @@ object SourceMergeUtils {
                     sb.append(ep.replace("##", "").replace("**", ""))
                 }
             }
+            if (outputFormat == "XML") sb.append("</project>")
             return sb.toString()
         }
 

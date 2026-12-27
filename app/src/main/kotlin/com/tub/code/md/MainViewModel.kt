@@ -939,7 +939,7 @@ class MainViewModel : ViewModel() {
                             val v = sJson.opt(key)
                             val ok = when (key) {
                                 "themeMode", "maxFileSizeKb", "maxHistoryCount" -> v is Number
-                                "showGlobalFileSize", "onboardingCompleted", "androidAppMode" -> v is Boolean
+                                "showGlobalFileSize", "onboardingCompleted", "androidAppMode", "explorePrompt" -> v is Boolean
                                 "softExcludeRules", "hardExcludeRules", "customPrompts" -> v is JSONArray
                                 else -> v is String
                             }
@@ -1395,23 +1395,11 @@ class MainViewModel : ViewModel() {
             } else if (s.promptMode == "CUSTOM" && s.customPrompts.isNotEmpty()) {
                 base
             } else {
-                when (preferredMode) {
-                    "GODOT" -> base.copy(
-                        promptMode = "TUB_GD",
-                        format = "MARKDOWN",
-                        exportMode = "FULL_EXPORT"
-                    )
-                    "APP" -> base.copy(
-                        promptMode = "TUB_APP",
-                        format = "MARKDOWN",
-                        exportMode = "FULL_EXPORT"
-                    )
-                    else -> base.copy(
-                        promptMode = "TUB_PY",
-                        format = "MARKDOWN",
-                        exportMode = "FULL_EXPORT"
-                    )
-                }
+                base.copy(
+                    promptMode = "TUB_PY",
+                    format = "MARKDOWN",
+                    exportMode = "FULL_EXPORT"
+                )
             }
         }
         saveHistoryToDisk(historyList.value)
