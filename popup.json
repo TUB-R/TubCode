@@ -1,0 +1,23 @@
+{
+  "enabled": true,
+  "title": "公告",
+  "content": "欢迎使用 TUB_Code。遇到问题可以去 GitHub 反馈。",
+  "toast": "远程弹窗：有新公告aghwgsgeeggehrhegtegegheghh⠉̫⃝⠉̮⃝⠉̭⃞⠒̱⃝⌄̈⃝ᵕ̈ ⍢⃞⍥⃞ ⍤⃞⍨⃞ ⍩⃞njhggghhvgh😘😘😍😏☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️☺️rhehehebeb",
+  "dismissible": true,
+  "buttonCountdown": 8,
+  "options": [
+    {
+      "text": "去看看",
+      "action": "url",
+      "url": "https://github.com/TUB-R/TubCode"
+    },
+    {
+      "text": "不再提醒",
+      "action": "never"
+    },
+    {
+      "text": "知道了",
+      "action": "none"
+    }
+  ]
+}
