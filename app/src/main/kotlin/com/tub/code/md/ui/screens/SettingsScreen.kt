@@ -1709,10 +1709,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { 
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/TUB-R/TUB_GD"))
-                        context.startActivity(intent)
-                    }
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL) {
                         value = loadUrlBitmap(ABOUT_BANNER_URL)
@@ -1729,22 +1726,39 @@ if (settings.exportMode != "FULL_EXPORT") {
                         }
                         Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                             // 顶部居中：图标在左，应用名 + 版本在右
-                            Row(
+                            Box(
                                 modifier = Modifier.fillMaxWidth().padding(top = 20.dp, start = 16.dp, end = 16.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    ">/<",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    lineHeight = 36.sp
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
-                                    Text("v3.9.4", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)
+                                Row(
+                                    modifier = Modifier
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            try {
+                                                context.startActivity(
+                                                    android.content.Intent(
+                                                        android.content.Intent.ACTION_VIEW,
+                                                        android.net.Uri.parse("https://github.com/TUB-R/TUB_GD")
+                                                    )
+                                                )
+                                            } catch (e: Exception) { }
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        ">/<",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontSize = 32.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 36.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
+                                        Text("v3.9.4", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.weight(1f))
