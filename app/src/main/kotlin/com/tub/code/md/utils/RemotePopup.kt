@@ -39,10 +39,10 @@ object RemotePopup {
 
     private const val REPO = "TUB-R/TubCode"
     private const val BRANCH = "main"
+    private const val PROXY_PREFIX = "https://gh-proxy.org/"
     private const val POPUP_JSON_RAW_URL =
         "https://raw.githubusercontent.com/$REPO/$BRANCH/popup.json"
-    private const val POPUP_JSON_PROXY_URL =
-        "https://gh-proxy.org/$POPUP_JSON_RAW_URL"
+    private const val POPUP_JSON_PROXY_URL = PROXY_PREFIX + POPUP_JSON_RAW_URL
 
     private const val PREFS = "remote_popup"
     private const val KEY_DISMISSED_FINGERPRINT = "dismissed_fingerprint"

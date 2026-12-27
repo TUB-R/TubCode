@@ -24,8 +24,9 @@ import java.net.URL
  *  - 链接变了：提前下载新图写进缓存。
  */
 object AboutBannerCache {
+    private const val PROXY_PREFIX = "https://gh-proxy.org/"
     private const val URL_FILE_RAW = "https://raw.githubusercontent.com/TUB-R/TubCode/main/about_banner.txt"
-    private const val URL_FILE_PROXY = "https://gh-proxy.org/$URL_FILE_RAW"
+    private const val URL_FILE_PROXY = PROXY_PREFIX + URL_FILE_RAW
     private const val CACHE_IMAGE_NAME = "about_banner_cache.img"
     private const val CACHE_URL_NAME = "about_banner_cache.url"
     private const val OLD_DATE_NAME = "about_banner_cache.date"
