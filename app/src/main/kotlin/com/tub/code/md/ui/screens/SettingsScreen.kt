@@ -116,8 +116,6 @@ fun SettingsScreen(
     var ruleToDelete by remember { mutableStateOf<Triple<String, Boolean, Boolean>?>(null) }
     var showBuiltinSoft by remember { mutableStateOf(false) }
     var showBuiltinHard by remember { mutableStateOf(false) }
-    var hiddenBuiltinSoft by remember { mutableStateOf(setOf<String>()) }
-    var hiddenBuiltinHard by remember { mutableStateOf(setOf<String>()) }
 
     var showInvalidPromptPathDialog by remember { mutableStateOf(false) }
     var invalidPathValue by remember { mutableStateOf("") }
@@ -580,8 +578,9 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (isBuiltin) {
-                        if (isHard) hiddenBuiltinHard = hiddenBuiltinHard + rule
-                        else hiddenBuiltinSoft = hiddenBuiltinSoft + rule
+                        // 删除内置规则 = 停用（扫描时不再应用）
+                        if (isHard) onUpdateSettings { it.copy(disabledDefaultHardRules = it.disabledDefaultHardRules + rule) }
+                        else onUpdateSettings { it.copy(disabledDefaultSoftRules = it.disabledDefaultSoftRules + rule) }
                     } else {
                         if (isHard) onUpdateSettings { it.copy(hardExcludeRules = it.hardExcludeRules - rule) }
                         else onUpdateSettings { it.copy(softExcludeRules = it.softExcludeRules - rule) }
@@ -845,8 +844,9 @@ fun SettingsScreen(
                     }
 
                     val illegalChars = "\\:*?\"<>|"
-                    val existingHard = SourceMergeUtils.DEFAULT_HARD_DIRS + settings.hardExcludeRules
-                    val existingSoft = SourceMergeUtils.DEFAULT_SOFT_EXTS + settings.softExcludeRules
+                    // 已停用的内置规则不算已存在，用户手动添加回来即可重新启用
+                    val existingHard = SourceMergeUtils.activeDefaultHard() + settings.hardExcludeRules
+                    val existingSoft = SourceMergeUtils.activeDefaultSoft() + settings.softExcludeRules
 
                     val validRules = mutableListOf<String>()
                     val skippedCount = intArrayOf(0)
@@ -1596,7 +1596,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                             }
                         )
                         if (showBuiltinSoft) {
-                            (SourceMergeUtils.DEFAULT_SOFT_EXTS - hiddenBuiltinSoft).forEach { ext ->
+                            (SourceMergeUtils.DEFAULT_SOFT_EXTS - settings.disabledDefaultSoftRules).forEach { ext ->
                                 InputChip(
                                     selected = false,
                                     onClick = { ruleToDelete = Triple(ext, false, true); showDeleteConfirmDialog = true },
@@ -1645,7 +1645,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                             }
                         )
                         if (showBuiltinHard) {
-                            (SourceMergeUtils.DEFAULT_HARD_DIRS - hiddenBuiltinHard).forEach { dir ->
+                            (SourceMergeUtils.DEFAULT_HARD_DIRS - settings.disabledDefaultHardRules).forEach { dir ->
                                 InputChip(
                                     selected = false,
                                     onClick = { ruleToDelete = Triple(dir, true, true); showDeleteConfirmDialog = true },
