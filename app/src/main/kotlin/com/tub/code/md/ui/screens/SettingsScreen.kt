@@ -1714,7 +1714,16 @@ if (settings.exportMode != "FULL_EXPORT") {
                     val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL) {
                         value = loadUrlBitmap(ABOUT_BANNER_URL)
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth().height(260.dp).clickable {
+                        try {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://github.com/TUB-R/TUB_GD")
+                                )
+                            )
+                        } catch (e: Exception) { }
+                    }) {
                         // 背景图铺满整张卡片
                         if (banner != null) {
                             Image(
@@ -1766,6 +1775,10 @@ if (settings.exportMode != "FULL_EXPORT") {
                             Row(
                                 modifier = Modifier.fillMaxWidth()
                                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { }
                                     .padding(horizontal = 12.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
