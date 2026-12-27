@@ -1854,6 +1854,44 @@ if (settings.exportMode != "FULL_EXPORT") {
     }
 }
 
+
+@Composable
+private fun ExcludeRuleChip(label: String, isHard: Boolean, onClick: () -> Unit) {
+    val color = if (isHard) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    InputChip(
+        selected = false,
+        onClick = onClick,
+        label = { Text(label, fontSize = 12.sp) },
+        colors = InputChipDefaults.inputChipColors(
+            containerColor = color.copy(alpha = 0.1f),
+            labelColor = color
+        ),
+        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = color) }
+    )
+}
+
+@Composable
+private fun BuiltinRulesToggleChip(expanded: Boolean, text: String, isHard: Boolean, onClick: () -> Unit) {
+    val color = if (isHard) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    InputChip(
+        selected = false,
+        onClick = onClick,
+        label = { Text(text, fontSize = 12.sp) },
+        colors = InputChipDefaults.inputChipColors(
+            containerColor = color.copy(alpha = 0.05f),
+            labelColor = color
+        ),
+        trailingIcon = {
+            Icon(
+                Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp).rotate(if (expanded) -90f else 0f),
+                tint = color
+            )
+        }
+    )
+}
+
 // 关于卡片里的横幅图片（图床直链），留空则不显示
 private const val ABOUT_BANNER_URL = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
 

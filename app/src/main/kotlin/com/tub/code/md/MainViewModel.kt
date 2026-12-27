@@ -1101,7 +1101,6 @@ class MainViewModel : ViewModel() {
                         for (i in 0 until historyJson.length()) {
                             try {
                                 val obj = historyJson.getJSONObject(i)
-                                val obj = historyJson.getJSONObject(i)
                                 val fileName = obj.optString("fileName", "")
                                 if (fileName.isBlank()) {
                                     failedCount++
