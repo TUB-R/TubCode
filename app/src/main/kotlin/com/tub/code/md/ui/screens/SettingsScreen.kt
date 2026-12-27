@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -111,9 +112,12 @@ fun SettingsScreen(
     var showPromptDialog by remember { mutableStateOf(false) }
     var showPromptPreviewDialog by remember { mutableStateOf(false) }
     var previewPromptMode by remember { mutableStateOf("TUB_PY") }
-    var showDefaultRulesDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
-    var ruleToDelete by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var ruleToDelete by remember { mutableStateOf<Triple<String, Boolean, Boolean>?>(null) }
+    var showBuiltinSoft by remember { mutableStateOf(false) }
+    var showBuiltinHard by remember { mutableStateOf(false) }
+    var hiddenBuiltinSoft by remember { mutableStateOf(setOf<String>()) }
+    var hiddenBuiltinHard by remember { mutableStateOf(setOf<String>()) }
 
     var showInvalidPromptPathDialog by remember { mutableStateOf(false) }
     var invalidPathValue by remember { mutableStateOf("") }
@@ -568,15 +572,20 @@ fun SettingsScreen(
     }
 
     if (showDeleteConfirmDialog && ruleToDelete != null) {
-        val (rule, isHard) = ruleToDelete!!
+        val (rule, isHard, isBuiltin) = ruleToDelete!!
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text("确认删除") },
             text = { Text("是否删除${if (isHard) "重排除" else "软排除"}规则：\n$rule ？") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (isHard) onUpdateSettings { it.copy(hardExcludeRules = it.hardExcludeRules - rule) }
-                    else onUpdateSettings { it.copy(softExcludeRules = it.softExcludeRules - rule) }
+                    if (isBuiltin) {
+                        if (isHard) hiddenBuiltinHard = hiddenBuiltinHard + rule
+                        else hiddenBuiltinSoft = hiddenBuiltinSoft + rule
+                    } else {
+                        if (isHard) onUpdateSettings { it.copy(hardExcludeRules = it.hardExcludeRules - rule) }
+                        else onUpdateSettings { it.copy(softExcludeRules = it.softExcludeRules - rule) }
+                    }
                     showDeleteConfirmDialog = false
                     ruleToDelete = null
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
@@ -584,30 +593,6 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirmDialog = false; ruleToDelete = null }) { Text("取消") }
             }
-        )
-    }
-
-    if (showDefaultRulesDialog) {
-        AlertDialog(
-            onDismissRequest = { showDefaultRulesDialog = false },
-            title = { Text("系统默认规则 (只读)") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text("为了确保扫描速度与 AI 纯净度，系统内置了以下不可修改的规则：", fontSize = 13.sp, color = Color.Gray)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    Text("底层重排除 (连路径都不显示)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(SourceMergeUtils.DEFAULT_HARD_DIRS.joinToString(", ") { "$it/" }, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-                    
-                    Text("默认软排除 (保留路径，省略内容)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(SourceMergeUtils.DEFAULT_SOFT_EXTS.joinToString(", "), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                }
-            },
-            confirmButton = { TextButton(onClick = { showDefaultRulesDialog = false }) { Text("我知道了") } }
         )
     }
 
@@ -1589,31 +1574,32 @@ if (settings.exportMode != "FULL_EXPORT") {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { showDefaultRulesDialog = true }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("系统默认规则 (点击查看详情)", color = Color.Gray, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.weight(1f))
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp))
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                    Spacer(modifier = Modifier.height(16.dp))
 
                     Text("软排除 (保留路径，省略内容)", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    if (settings.softExcludeRules.isEmpty()) {
-                        Text("暂无自定义软排除", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    } else {
-                        FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            settings.softExcludeRules.forEach { ext ->
+                    FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 内置默认软排除：第一个选项，可展开/收起，展开后可直接删除
+                        InputChip(
+                            selected = false,
+                            onClick = { showBuiltinSoft = !showBuiltinSoft },
+                            label = { Text(if (showBuiltinSoft) "收起默认软排除" else "展开默认软排除", fontSize = 12.sp) },
+                            colors = InputChipDefaults.inputChipColors(
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f),
+                                labelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp).rotate(if (showBuiltinSoft) -90f else 0f),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        )
+                        if (showBuiltinSoft) {
+                            (SourceMergeUtils.DEFAULT_SOFT_EXTS - hiddenBuiltinSoft).forEach { ext ->
                                 InputChip(
-                                    selected = false, 
-                                    onClick = { ruleToDelete = Pair(ext, false); showDeleteConfirmDialog = true },
+                                    selected = false,
+                                    onClick = { ruleToDelete = Triple(ext, false, true); showDeleteConfirmDialog = true },
                                     label = { Text(ext, fontSize = 12.sp) },
                                     colors = InputChipDefaults.inputChipColors(
                                         containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
@@ -1623,20 +1609,47 @@ if (settings.exportMode != "FULL_EXPORT") {
                                 )
                             }
                         }
+                        settings.softExcludeRules.forEach { ext ->
+                            InputChip(
+                                selected = false, 
+                                onClick = { ruleToDelete = Triple(ext, false, false); showDeleteConfirmDialog = true },
+                                label = { Text(ext, fontSize = 12.sp) },
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                                    labelColor = MaterialTheme.colorScheme.primary
+                                ),
+                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary) }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text("重排除 (彻底隐藏)", color = MaterialTheme.colorScheme.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    if (settings.hardExcludeRules.isEmpty()) {
-                        Text("暂无自定义重排除", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    } else {
-                        FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            settings.hardExcludeRules.forEach { ext ->
+                    FlowRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InputChip(
+                            selected = false,
+                            onClick = { showBuiltinHard = !showBuiltinHard },
+                            label = { Text(if (showBuiltinHard) "收起默认重排除" else "展开默认重排除", fontSize = 12.sp) },
+                            colors = InputChipDefaults.inputChipColors(
+                                containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.05f),
+                                labelColor = MaterialTheme.colorScheme.error
+                            ),
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp).rotate(if (showBuiltinHard) -90f else 0f),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        )
+                        if (showBuiltinHard) {
+                            (SourceMergeUtils.DEFAULT_HARD_DIRS - hiddenBuiltinHard).forEach { dir ->
                                 InputChip(
-                                    selected = false, 
-                                    onClick = { ruleToDelete = Pair(ext, true); showDeleteConfirmDialog = true },
-                                    label = { Text(ext, fontSize = 12.sp) },
+                                    selected = false,
+                                    onClick = { ruleToDelete = Triple(dir, true, true); showDeleteConfirmDialog = true },
+                                    label = { Text("$dir/", fontSize = 12.sp) },
                                     colors = InputChipDefaults.inputChipColors(
                                         containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
                                         labelColor = MaterialTheme.colorScheme.error
@@ -1644,6 +1657,18 @@ if (settings.exportMode != "FULL_EXPORT") {
                                     trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error) }
                                 )
                             }
+                        }
+                        settings.hardExcludeRules.forEach { ext ->
+                            InputChip(
+                                selected = false, 
+                                onClick = { ruleToDelete = Triple(ext, true, false); showDeleteConfirmDialog = true },
+                                label = { Text(ext, fontSize = 12.sp) },
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+                                    labelColor = MaterialTheme.colorScheme.error
+                                ),
+                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error) }
+                            )
                         }
                     }
 
