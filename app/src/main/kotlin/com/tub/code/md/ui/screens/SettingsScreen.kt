@@ -1712,7 +1712,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL) {
-                        value = loadUrlBitmap(ABOUT_BANNER_URL)
+                        value = loadUrlBitmap(context.applicationContext, ABOUT_BANNER_URL)
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(260.dp).clickable {
                         try {
@@ -1835,20 +1835,12 @@ if (settings.exportMode != "FULL_EXPORT") {
 // 关于卡片里的横幅图片（图床直链），留空则不显示
 private const val ABOUT_BANNER_URL = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
 
-private suspend fun loadUrlBitmap(url: String): ImageBitmap? {
+private suspend fun loadUrlBitmap(context: android.content.Context, url: String): ImageBitmap? {
     if (url.isBlank()) return null
     return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        var conn: java.net.HttpURLConnection? = null
-        try {
-            conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                instanceFollowRedirects = true
-            }
-            if (conn.responseCode != 200) return@withContext null
-            val bytes = conn.inputStream.use { it.readBytes() }
+        fun decode(bytes: ByteArray): ImageBitmap? {
             val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: return@withContext null
+                ?: return null
             // 按 EXIF 方向旋转，避免相机拍的图片被横竖放错
             val orientation = try {
                 android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
@@ -1868,9 +1860,40 @@ private suspend fun loadUrlBitmap(url: String): ImageBitmap? {
             }
             val fixed = if (orientation == android.media.ExifInterface.ORIENTATION_NORMAL) bmp
                 else android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-            fixed.asImageBitmap()
+            return fixed.asImageBitmap()
+        }
+
+        val cacheDir = context.cacheDir
+        val cacheFile = java.io.File(cacheDir, "about_banner_cache.img")
+        val dateFile = java.io.File(cacheDir, "about_banner_cache.date")
+        // 按自然日缓存：当天 00:00 之前获取的缓存，过了 0 点就重新拉取
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(java.util.Date())
+        val cachedDate = runCatching { dateFile.readText().trim() }.getOrNull()
+        if (cacheFile.exists() && cacheFile.length() > 0 && cachedDate == today) {
+            val cachedBytes = runCatching { cacheFile.readBytes() }.getOrNull()
+            val cachedBitmap = cachedBytes?.let { decode(it) }
+            if (cachedBitmap != null) return@withContext cachedBitmap
+        }
+
+        var conn: java.net.HttpURLConnection? = null
+        try {
+            conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                instanceFollowRedirects = true
+            }
+            if (conn.responseCode != 200) throw IllegalStateException("http ${conn.responseCode}")
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val bmp = decode(bytes) ?: throw IllegalStateException("decode failed")
+            runCatching {
+                cacheFile.writeBytes(bytes)
+                dateFile.writeText(today)
+            }
+            bmp
         } catch (e: Exception) {
-            null
+            // 网络失败时，若有旧缓存先兜底显示
+            val oldBytes = if (cacheFile.exists()) runCatching { cacheFile.readBytes() }.getOrNull() else null
+            oldBytes?.let { decode(it) }
         } finally {
             runCatching { conn?.disconnect() }
         }
