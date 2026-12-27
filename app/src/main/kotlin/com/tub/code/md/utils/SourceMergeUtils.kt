@@ -32,7 +32,7 @@ object SourceMergeUtils {
     fun activeDefaultSoft(): Set<String> = DEFAULT_SOFT_EXTS - disabledDefaultSoft
 
     /** 当前生效的内置默认重排除（默认集合 - 已停用） */
-    fun activeDefaultHard(): Set<String> = activeDefaultHard() - disabledDefaultHard
+    fun activeDefaultHard(): Set<String> = DEFAULT_HARD_DIRS - disabledDefaultHard
 
     // 已知纯文本扩展名：扫描时跳过二进制检测，直接视为文本
     // 注意：这里是"跳过检测"不是"强制包含"，软排除规则优先级更高
