@@ -218,41 +218,52 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val locked = countdownLeft > 0
-                AlertDialog(
+                androidx.compose.ui.window.Dialog(
                     onDismissRequest = { if (popup.dismissible && !locked) remotePopup = null },
-                    title = { Text(popup.title) },
-                    text = {
-                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                            Text(popup.content, fontSize = 13.sp, lineHeight = 19.sp)
-                            if (popup.countdownSeconds > 0) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (locked) "${countdownLeft} 秒后可以操作" else " ",
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().offset(y = 4.dp)
-                                )
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        popup.options.firstOrNull()?.let { opt ->
-                            TextButton(
-                                enabled = !locked,
-                                onClick = {
-                                    performPopupOption(context, popup.fingerprint, opt)
-                                    remotePopup = null
+                    properties = androidx.compose.ui.window.DialogProperties(
+                        dismissOnBackPress = popup.dismissible && !locked,
+                        dismissOnClickOutside = popup.dismissible && !locked
+                    )
+                ) {
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.material3.AlertDialogDefaults.shape,
+                        color = androidx.compose.material3.AlertDialogDefaults.containerColor,
+                        tonalElevation = androidx.compose.material3.AlertDialogDefaults.TonalElevation,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp)) {
+                            Text(popup.title, style = MaterialTheme.typography.headlineSmall)
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                Text(popup.content, fontSize = 13.sp, lineHeight = 19.sp)
+                                if (popup.countdownSeconds > 0) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (locked) "${countdownLeft} 秒后可以操作" else " ",
+                                        fontSize = 12.sp,
+                                        lineHeight = 18.sp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
-                            ) { Text(opt.text) }
-                        }
-                    },
-                    dismissButton = {
-                        val rest = popup.options.drop(1)
-                        if (rest.isNotEmpty()) {
-                            Row {
-                                rest.forEach { opt ->
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                popup.options.drop(1).forEach { opt ->
+                                    TextButton(
+                                        enabled = !locked,
+                                        onClick = {
+                                            performPopupOption(context, popup.fingerprint, opt)
+                                            remotePopup = null
+                                        }
+                                    ) { Text(opt.text) }
+                                }
+                                popup.options.firstOrNull()?.let { opt ->
                                     TextButton(
                                         enabled = !locked,
                                         onClick = {
@@ -264,8 +275,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                )
+                }
             }
+
 
             AppTheme(darkTheme = darkTheme) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
