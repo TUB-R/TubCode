@@ -11,8 +11,9 @@ import kotlinx.coroutines.withContext
 /**
  * 远程弹窗（零第三方依赖：HttpURLConnection + org.json）
  *
- * 远端数据来源：仓库根目录 popup.json，只走 gh-proxy：
- *   https://gh-proxy.org/https://raw.githubusercontent.com/TUB-R/TubCode/main/popup.json
+ * 远端数据来源：仓库根目录 popup.json，两个获取源（每个只请求一次）：
+ *   1. https://gh-proxy.org/https://raw.githubusercontent.com/TUB-R/TubCode/main/popup.json
+ *   2. https://raw.githubusercontent.com/TUB-R/TubCode/main/popup.json
  * fetch() 返回 FetchResult：Show 就弹（toast 非空时同时 Toast）；Skip 不弹并 Toast message；Silent 不弹也不提示。
  *
  * popup.json 结构：
@@ -38,8 +39,10 @@ object RemotePopup {
 
     private const val REPO = "TUB-R/TubCode"
     private const val BRANCH = "main"
-    private const val POPUP_JSON_URL =
-        "https://gh-proxy.org/https://raw.githubusercontent.com/$REPO/$BRANCH/popup.json"
+    private const val POPUP_JSON_RAW_URL =
+        "https://raw.githubusercontent.com/$REPO/$BRANCH/popup.json"
+    private const val POPUP_JSON_PROXY_URL =
+        "https://gh-proxy.org/$POPUP_JSON_RAW_URL"
 
     private const val PREFS = "remote_popup"
     private const val KEY_DISMISSED_FINGERPRINT = "dismissed_fingerprint"
@@ -87,7 +90,8 @@ object RemotePopup {
      */
     suspend fun fetch(context: Context): FetchResult = withContext(Dispatchers.IO) {
         try {
-            val raw = httpGet(POPUP_JSON_URL)
+            val raw = httpGet(POPUP_JSON_PROXY_URL)
+                ?: httpGet(POPUP_JSON_RAW_URL)
                 ?: return@withContext FetchResult.Skip("远程弹窗无法解析")
 
             val trimmed = raw.trim().removePrefix("\uFEFF").trim()

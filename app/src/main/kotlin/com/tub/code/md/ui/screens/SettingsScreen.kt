@@ -1748,7 +1748,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                             )
                         } catch (e: Exception) { }
                     }) {
-                        // 背景图铺满整张卡片
+                        // 背景图铺满整张卡片；还没拿到图片时显示半透明背景 + 占位粗体文字
                         if (banner != null) {
                             Image(
                                 bitmap = banner!!,
@@ -1756,6 +1756,18 @@ if (settings.exportMode != "FULL_EXPORT") {
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "正在获取图片喵～",
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                         Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                             // 顶部居中：图标在左，应用名 + 版本在右

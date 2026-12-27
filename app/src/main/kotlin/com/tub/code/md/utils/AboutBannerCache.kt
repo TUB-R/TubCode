@@ -26,7 +26,6 @@ import java.net.URL
 object AboutBannerCache {
     private const val URL_FILE_RAW = "https://raw.githubusercontent.com/TUB-R/TubCode/main/about_banner.txt"
     private const val URL_FILE_PROXY = "https://gh-proxy.org/$URL_FILE_RAW"
-    private const val FALLBACK_IMAGE_URL = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
     private const val CACHE_IMAGE_NAME = "about_banner_cache.img"
     private const val CACHE_URL_NAME = "about_banner_cache.url"
     private const val OLD_DATE_NAME = "about_banner_cache.date"
@@ -41,12 +40,10 @@ object AboutBannerCache {
             // 旧版按日期缓存的残留文件，顺手清掉
             runCatching { File(appCtx.cacheDir, OLD_DATE_NAME).delete() }
 
-            var remoteUrl = fetchBannerUrl(URL_FILE_PROXY) ?: fetchBannerUrl(URL_FILE_RAW)
+            val remoteUrl = fetchBannerUrl(URL_FILE_PROXY) ?: fetchBannerUrl(URL_FILE_RAW)
             if (remoteUrl == null) {
-                // 链接文件拉取失败：有旧缓存就用旧缓存，没有才尝试兜底直链
-                val cached = readBitmap(cacheFile)
-                if (cached != null) return@withContext cached
-                remoteUrl = FALLBACK_IMAGE_URL
+                // 两个源都拉不到链接：有旧缓存就用旧缓存，没有就返回 null（界面显示占位文字）
+                return@withContext readBitmap(cacheFile)
             }
 
             val cachedUrl = runCatching { urlFile.readText().trim() }.getOrNull().orEmpty()
