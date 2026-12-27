@@ -40,6 +40,8 @@ import com.tub.code.md.ImportResult
 @Composable
 fun OnboardingScreen(
     settings: AppSettings,
+    autoImportUri: Uri? = null,
+    onConsumeAutoImportUri: () -> Unit = {},
     onImportConfig: (Uri, (ImportResult) -> Unit) -> Unit,
     onCancelImport: () -> Unit,
     onComplete: (path: String, preferredMode: String, keepImportedPromptMode: Boolean) -> Unit
@@ -55,6 +57,7 @@ fun OnboardingScreen(
         )
     }
     var importResult by remember { mutableStateOf<ImportResult?>(null) }
+    var showImportResultDialog by remember { mutableStateOf(false) }
     var showPathDialog by remember { mutableStateOf(false) }
     var showAndroidEnableDialog by remember { mutableStateOf(false) }
     var showAndroidDisableDialog by remember { mutableStateOf(false) }
@@ -71,7 +74,7 @@ fun OnboardingScreen(
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(importResult) {
+    LaunchedEffect(importResult, settings.outputPath) {
         if (importResult != null) {
             if (settings.outputPath == "APP_INTERNAL_STORAGE") {
                 selectedMode = "internal"
@@ -79,22 +82,188 @@ fun OnboardingScreen(
                 selectedMode = "external"
                 tempPath = settings.outputPath
             }
+        } else {
+            // 未导入/撤销配置时回到未选择状态，避免残留上一份配置的模式和路径
+            selectedMode = null
+            tempPath = if (settings.outputPath == "APP_INTERNAL_STORAGE") "/storage/emulated/0/Documents/"
+            else settings.outputPath
         }
+    }
+
+    val startConfigImport: (Uri) -> Unit = { uri ->
+        onImportConfig(uri) { result ->
+            importResult = result
+            showImportResultDialog = true
+        }
+    }
+
+    // 恢复出厂后从设置页传过来的配置文件，自动送入引导页导入流程；送达后清掉 ViewModel 里保存的引用
+    LaunchedEffect(autoImportUri) {
+        val uri = autoImportUri ?: return@LaunchedEffect
+        startConfigImport(uri)
+        onConsumeAutoImportUri()
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            onImportConfig(uri) { result ->
-                importResult = result
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
             }
+            startConfigImport(uri)
         }
     }
 
     fun openPermissionSettings() {
         com.tub.code.md.utils.openStoragePermissionSettings(context)
 
+    }
+
+    if (showImportResultDialog && importResult != null) {
+        val r = importResult!!
+        val hasFailure = r.failedItems.isNotEmpty()
+        val fullyFailed = r.successItems.isEmpty() && hasFailure
+        val allGood = !hasFailure && r.versionMatch && r.warningItems.isEmpty()
+        AlertDialog(
+            onDismissRequest = { showImportResultDialog = false },
+            icon = {
+                Icon(
+                    if (allGood) Icons.Default.CheckCircle else Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = when {
+                        allGood -> Color(0xFF4CAF50)
+                        fullyFailed -> MaterialTheme.colorScheme.error
+                        !r.versionMatch -> Color(0xFFFF9800)
+                        hasFailure -> Color(0xFFFF9800)
+                        else -> Color(0xFF4CAF50)
+                    }
+                )
+            },
+            title = {
+                Text(
+                    when {
+                        fullyFailed -> "导入失败 [${r.successCount}/${r.totalCount}]"
+                        hasFailure -> "部分导入成功 [${r.successCount}/${r.totalCount}]"
+                        else -> "导入完成 [${r.successCount}/${r.totalCount}]"
+                    }
+                )
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (r.versionMatch) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (r.versionMatch) Color(0xFF4CAF50) else Color(0xFFFF9800),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (r.versionMatch) "版本匹配：v${r.currentVersion}"
+                            else "版本不同：配置 v${r.configVersion} · 当前 v${r.currentVersion}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 17.sp,
+                            color = if (r.versionMatch) Color(0xFF4CAF50) else Color(0xFFE65100)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "成功 ${r.successCount} 项，失败 ${r.failedItems.size} 项（共 ${r.totalCount} 项）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (r.successItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        r.successItems.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF4CAF50).copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4CAF50),
+                                    modifier = Modifier.size(15.dp).padding(top = 1.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(item, fontSize = 12.sp, lineHeight = 17.sp, color = Color(0xFF2E7D32))
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                    if (r.warningItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        r.warningItems.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFFF9800).copy(alpha = 0.1f), RoundedCornerShape(6.dp))
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFF9800),
+                                    modifier = Modifier.size(15.dp).padding(top = 1.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(item, fontSize = 12.sp, lineHeight = 17.sp, color = Color(0xFFE65100))
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                    if (r.failedItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        r.failedItems.forEach { item ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    Icons.Default.Cancel,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp).padding(top = 2.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "失败 $item",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                    if (r.successItems.isEmpty() && r.failedItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "没有任何内容成功解析，建议撤销并重新选择配置文件。",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showImportResultDialog = false }) { Text("保留") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showImportResultDialog = false
+                    onCancelImport()
+                    importResult = null
+                }) { Text("撤销", color = MaterialTheme.colorScheme.error) }
+            }
+        )
     }
 
     if (showPathDialog) {
@@ -397,6 +566,7 @@ fun OnboardingScreen(
 
                         TextButton(
                             onClick = {
+                                showImportResultDialog = false
                                 onCancelImport()
                                 importResult = null
                             },
@@ -415,7 +585,7 @@ fun OnboardingScreen(
             onClick = {
                 val mode = selectedMode ?: return@Button
                 val path = if (mode == "internal") "APP_INTERNAL_STORAGE" else tempPath
-                onComplete(path, "GENERAL", importResult != null && importResult!!.successCount > 0)
+                onComplete(path, settings.preferredMode, importResult != null && importResult!!.successCount > 0)
             },
             enabled = selectedMode != null,
             modifier = Modifier.fillMaxWidth().height(52.dp),

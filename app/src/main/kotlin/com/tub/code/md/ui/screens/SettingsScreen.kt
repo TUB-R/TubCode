@@ -2,6 +2,7 @@ package com.tub.code.md.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -74,7 +76,7 @@ fun SettingsScreen(
     onRemoveCustomPrompt: (String) -> Unit = {},
     onSelectCustomPrompt: (String) -> Unit = {},
     onCancelImport: () -> Unit = {},
-    onResetAppData: () -> Unit = {},
+    onResetAppData: (Uri?) -> Unit = {},
     onUpdateCustomPrompt: (String, String, String) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -90,6 +92,7 @@ fun SettingsScreen(
     var showImportBackupDialog by remember { mutableStateOf(false) }
     var showImportResetConfirmDialog by remember { mutableStateOf(false) }
     var backupForResetInProgress by remember { mutableStateOf(false) }
+    var pendingImportConfigUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var showAndroidEnableDialog by remember { mutableStateOf(false) }
     var showAndroidDisableDialog by remember { mutableStateOf(false) }
 
@@ -113,9 +116,13 @@ fun SettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            onImportConfig(uri) { result ->
-                pendingImportResult = result
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
             }
+            pendingImportConfigUri = uri
+            showImportBackupDialog = true
         }
     }
 
@@ -349,13 +356,13 @@ fun SettingsScreen(
 
     if (showImportBackupDialog) {
         AlertDialog(
-            onDismissRequest = { showImportBackupDialog = false },
+            onDismissRequest = { showImportBackupDialog = false; pendingImportConfigUri = null },
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFF9800)) },
             title = { Text("需要备份当前配置吗？") },
             text = {
                 Column {
                     Text(
-                        "导入配置会先彻底清空当前 App 数据（设置、历史记录、自定义提示词、不再提醒状态、缓存和应用内部文件），然后进入引导页重新导入配置文件。",
+                        "导入配置会先彻底清空当前 App 数据（设置、历史记录、自定义提示词、不再提醒状态、缓存和应用内部文件），然后进入引导页并自动导入刚选择的配置文件。",
                         fontSize = 13.sp,
                         lineHeight = 19.sp
                     )
@@ -400,7 +407,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        "将彻底恢复出厂状态：不再提醒公告、横幅链接缓存、历史记录、应用内部导出的文件、自定义提示词和所有设置都会清空，然后进入引导页重新选择配置文件。",
+                        "将彻底恢复出厂状态：不再提醒公告、横幅链接缓存、历史记录、应用内部导出的文件、自定义提示词和所有设置都会清空，然后进入引导页自动导入刚选择的配置文件。",
                         fontSize = 13.sp,
                         lineHeight = 19.sp
                     )
@@ -419,9 +426,11 @@ fun SettingsScreen(
                 TextButton(
                     enabled = confirmCountdown == 0,
                     onClick = {
+                        val configUri = pendingImportConfigUri
                         showImportResetConfirmDialog = false
+                        pendingImportConfigUri = null
                         pendingImportResult = null
-                        onResetAppData()
+                        onResetAppData(configUri)
                     }
                 ) { Text("确认清空") }
             },
@@ -1809,7 +1818,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                             Text("导出配置")
                         }
                         OutlinedButton(
-                            onClick = { showImportBackupDialog = true },
+                            onClick = { importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
                         ) {

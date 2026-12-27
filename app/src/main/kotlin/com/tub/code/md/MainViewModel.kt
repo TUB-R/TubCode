@@ -106,6 +106,11 @@ class MainViewModel : ViewModel() {
     private lateinit var historyFile: File
 
     val settings = MutableStateFlow(AppSettings())
+    val pendingOnboardingConfigUri = MutableStateFlow<Uri?>(null)
+
+    fun clearPendingOnboardingConfigUri() {
+        pendingOnboardingConfigUri.value = null
+    }
     val currentScreen = MutableStateFlow("home")
     var previousScreen = "home"
     val result = MutableStateFlow<ExportResult?>(null)
@@ -791,56 +796,62 @@ class MainViewModel : ViewModel() {
     /**
      * 导入配置前的彻底恢复出厂：
      * 清空 SharedPreferences（设置 + 不再提醒等）、历史记录、应用内部文件、缓存（含横幅链接/图片缓存），
-     * 回到首次安装的默认设置状态，引导页会自动出现让用户重新导入配置文件。
+     * 回到首次安装的默认设置状态，并把选好的配置文件 Uri 交给引导页自动导入。
      */
-    fun resetForFactoryImport() {
-        if (::appContext.isInitialized) {
-            if (::prefs.isInitialized) prefs.edit().clear().commit()
-            appContext.getSharedPreferences("remote_popup", Context.MODE_PRIVATE).edit().clear().commit()
-            clearDirectoryContents(appContext.filesDir)
-            clearDirectoryContents(appContext.cacheDir)
-            clearDirectoryContents(appContext.getExternalFilesDir(null))
-            clearDirectoryContents(appContext.externalCacheDir)
-        }
+    fun resetForFactoryImport(onboardingConfigUri: Uri? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (::appContext.isInitialized) {
+                if (::prefs.isInitialized) prefs.edit().clear().commit()
+                appContext.getSharedPreferences("remote_popup", Context.MODE_PRIVATE).edit().clear().commit()
+                clearDirectoryContents(appContext.filesDir)
+                clearDirectoryContents(appContext.cacheDir)
+                clearDirectoryContents(appContext.getExternalFilesDir(null))
+                clearDirectoryContents(appContext.externalCacheDir)
+            }
+            viewModelScope.launch(Dispatchers.Main) {
+                val defaultSoft = SourceMergeUtils.DEFAULT_SOFT_EXTS
+                val defaultHard = SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }.toSet()
+                settings.value = AppSettings(
+                    softExcludeRules = defaultSoft,
+                    hardExcludeRules = defaultHard
+                )
+                // 写回默认设置，并标记内置默认规则已初始化，防止下次启动 init 时再次补齐默认规则覆盖导入结果
+                updateSettings { it }
+                if (::prefs.isInitialized) {
+                    prefs.edit()
+                        .putBoolean("defaultExcludeRulesSeeded", true)
+                        .putInt("defaultExcludeRulesSeedVersion", 2)
+                        .commit()
+                }
 
-        val defaultSoft = SourceMergeUtils.DEFAULT_SOFT_EXTS
-        val defaultHard = SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }.toSet()
-        settings.value = AppSettings(
-            softExcludeRules = defaultSoft,
-            hardExcludeRules = defaultHard
-        )
-        // 写回默认设置，并标记内置默认规则已初始化，防止下次启动 init 时再次补齐默认规则覆盖导入结果
-        updateSettings { it }
-        if (::prefs.isInitialized) {
-            prefs.edit()
-                .putBoolean("defaultExcludeRulesSeeded", true)
-                .putInt("defaultExcludeRulesSeedVersion", 2)
-                .commit()
+                historyList.value = emptyList()
+                result.value = null
+                pendingMultiFiles.value = emptyList()
+                pendingBinaryConfirm.value = null
+                previewTree.value = null
+                previewProjectName.value = ""
+                previewExporting.value = false
+                previewProgress.value = 0 to 0
+                previewExpandLoading.value = null
+                showPreviewAskDialog.value = false
+                pendingTempSoft = emptySet()
+                pendingTempHard = emptySet()
+                pendingForceInclude = emptySet()
+                previewUri = null
+                previewIgnorePrompt = false
+                previewSessionForceIncludeBinary = false
+                previewExportActive = false
+                isLoading.value = false
+                clearProgress()
+                isImportDeferred = false
+                preImportSettings = null
+                preImportHistory = null
+                clearLocalStateOnOnboardingComplete = false
+                currentScreen.value = "home"
+                previousScreen = "home"
+                pendingOnboardingConfigUri.value = onboardingConfigUri
+            }
         }
-
-        historyList.value = emptyList()
-        result.value = null
-        pendingMultiFiles.value = emptyList()
-        pendingBinaryConfirm.value = null
-        previewTree.value = null
-        previewProjectName.value = ""
-        previewExporting.value = false
-        previewProgress.value = 0 to 0
-        previewExpandLoading.value = null
-        showPreviewAskDialog.value = false
-        pendingTempSoft = emptySet()
-        pendingTempHard = emptySet()
-        pendingForceInclude = emptySet()
-        previewUri = null
-        previewIgnorePrompt = false
-        previewSessionForceIncludeBinary = false
-        previewExportActive = false
-        isImportDeferred = false
-        preImportSettings = null
-        preImportHistory = null
-        clearLocalStateOnOnboardingComplete = false
-        currentScreen.value = "home"
-        previousScreen = "home"
     }
 
     fun exportConfig(context: Context, uri: Uri, onComplete: (String) -> Unit) {

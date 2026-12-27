@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val settings by viewModel.settings.collectAsState()
+            val pendingOnboardingConfigUri by viewModel.pendingOnboardingConfigUri.collectAsState()
 
             // Bug 3：引导完成后检测权限，没权限直接跳权限修复页
             LaunchedEffect(settings.onboardingCompleted) {
@@ -287,6 +288,8 @@ class MainActivity : ComponentActivity() {
                     if (!settings.onboardingCompleted) {
                         OnboardingScreen(
                             settings = settings,
+                            autoImportUri = pendingOnboardingConfigUri,
+                            onConsumeAutoImportUri = { viewModel.clearPendingOnboardingConfigUri() },
                             onImportConfig = { uri, cb -> viewModel.importConfig(context, uri, cb) },
                             onCancelImport = { viewModel.cancelImport() },
                             onComplete = { path, preferredMode, keepImported ->
@@ -545,7 +548,7 @@ fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}
             onRemoveCustomPrompt = { id -> viewModel.removeCustomPrompt(id) },
             onSelectCustomPrompt = { id -> viewModel.selectCustomPrompt(id) },
             onUpdateCustomPrompt = { id, title, content -> viewModel.updateCustomPrompt(id, title, content) },
-            onResetAppData = { viewModel.resetForFactoryImport() },
+            onResetAppData = { uri -> viewModel.resetForFactoryImport(uri) },
             onCancelImport = { viewModel.cancelImport() }
         )
         "permission_fix" -> PermissionFixScreen(
