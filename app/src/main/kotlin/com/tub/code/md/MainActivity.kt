@@ -181,8 +181,8 @@ class MainActivity : ComponentActivity() {
             if (showAnnouncementConfirm) {
                 AlertDialog(
                     onDismissRequest = { showAnnouncementConfirm = false },
-                    title = { Text("查看公告") },
-                    text = { Text("当前公告已设为「不再提醒」。\n\n确认查看将清除「不再提醒」状态，并显示这条公告；取消则保持不再提醒。") },
+                    title = { Text("❌出现了一些问题") },
+                    text = { Text("你已经把这条公告设为「不再提醒」了。\n\n确认查看会清除这个状态，并重新显示公告。") },
                     confirmButton = {
                         TextButton(onClick = {
                             showAnnouncementConfirm = false
