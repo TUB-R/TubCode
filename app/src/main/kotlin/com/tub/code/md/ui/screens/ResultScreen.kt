@@ -126,8 +126,8 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
 
         Text("内容预览", color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
 
-        // 预览最多显示前 5000 个字符，按 codePoint 安全截断，不会切断中文 / emoji
-        val previewCharLimit = 5000
+        // 预览最多显示前 10000 个字符，按 codePoint 安全截断，不会切断中文 / emoji
+        val previewCharLimit = 10000
         val (previewText, isTooLarge) = truncateByChars(result.fullText, previewCharLimit)
 
         Box(
