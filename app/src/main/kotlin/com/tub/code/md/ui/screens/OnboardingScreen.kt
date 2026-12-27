@@ -58,6 +58,7 @@ fun OnboardingScreen(
     }
     var importResult by remember { mutableStateOf<ImportResult?>(null) }
     var showImportResultDialog by remember { mutableStateOf(false) }
+    var showImportHowToUndoDialog by remember { mutableStateOf(false) }
     var showPathDialog by remember { mutableStateOf(false) }
     var showAndroidEnableDialog by remember { mutableStateOf(false) }
     var showAndroidDisableDialog by remember { mutableStateOf(false) }
@@ -254,14 +255,30 @@ fun OnboardingScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showImportResultDialog = false }) { Text("保留") }
+                TextButton(onClick = { showImportResultDialog = false }) { Text("确定") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showImportResultDialog = false
-                    onCancelImport()
-                    importResult = null
-                }) { Text("撤销", color = MaterialTheme.colorScheme.error) }
+                    showImportHowToUndoDialog = true
+                }) { Text("怎么撤销") }
+            }
+        )
+    }
+
+    if (showImportHowToUndoDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportHowToUndoDialog = false },
+            title = { Text("怎么撤销？") },
+            text = {
+                Text(
+                    "在应用设置内，导入备份的配置，或者清理应用数据，然后重新进入引导页导入备份的配置。",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showImportHowToUndoDialog = false }) { Text("确定") }
             }
         )
     }
