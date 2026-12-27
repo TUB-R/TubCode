@@ -7,6 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -113,6 +117,59 @@ fun SettingsScreen(
     var showInvalidPromptPathDialog by remember { mutableStateOf(false) }
     var invalidPathValue by remember { mutableStateOf("") }
     var showFileTreePreviewDialog by remember { mutableStateOf(false) }
+    var showFeedbackDialog by remember { mutableStateOf(false) }
+    if (showFeedbackDialog) {
+        val fbCtx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showFeedbackDialog = false },
+            title = { Text("反馈") },
+            text = {
+                Column {
+                    Text("遇到问题或有建议，可以发送邮件，也可以使用在线反馈。", fontSize = 14.sp, lineHeight = 20.sp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("邮箱：", fontSize = 14.sp)
+                        Text(
+                            "3952564365@qq.com",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable {
+                                try {
+                                    fbCtx.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_SENDTO,
+                                            android.net.Uri.parse("mailto:3952564365@qq.com")
+                                        )
+                                    )
+                                } catch (e: Exception) {
+                                    // 没有邮件客户端时忽略
+                                }
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showFeedbackDialog = false
+                    try {
+                        fbCtx.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://download.uuk.pp.ua/?dl=%E8%BD%AF%E4%BB%B6/TUB_Code_v3.8.1%20%E6%9C%80%E6%96%B0%E7%89%88.apk&fb=1")
+                            )
+                        )
+                    } catch (e: Exception) {
+                        // 没有浏览器时忽略
+                    }
+                }) { Text("使用在线反馈") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFeedbackDialog = false }) { Text("取消") }
+            }
+        )
+    }
     var showTubAppNotice by remember { mutableStateOf(false) }
     if (showTubAppNotice) {
         val noticeCtx = LocalContext.current
@@ -1643,24 +1700,90 @@ if (settings.exportMode != "FULL_EXPORT") {
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 SectionTitle("关于", Icons.Default.Info)
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().clickable { 
                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/TUB-R/TUB_GD"))
                         context.startActivity(intent)
                     }
                 ) {
-                    Column(modifier = Modifier.padding(24.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(modifier = Modifier.size(64.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
-                            Text(">/<", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL) {
+                        value = loadUrlBitmap(ABOUT_BANNER_URL)
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+                        // 背景图铺满整张卡片
+                        if (banner != null) {
+                            Image(
+                                bitmap = banner!!,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("v3.9.4", color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.5f), fontSize = 12.sp)
-                        Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.1f))
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("by TUB-R · 点击访问 GitHub 仓库", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            // 顶部居中：图标在左，应用名 + 版本在右
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 20.dp, start = 16.dp, end = 16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(">/<", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                    Text("v3.9.4", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 11.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            // 图片在分割线处淡出
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))))
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                            // 底部毛玻璃半透区：一行 by TUB-R + 仓库 + 应用反馈
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("by TUB-R", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), fontSize = 12.sp)
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    "仓库",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textDecoration = TextDecoration.Underline,
+                                    modifier = Modifier.clickable {
+                                        try {
+                                            context.startActivity(
+                                                android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse("https://github.com/TUB-R/TUB_GD")
+                                                )
+                                            )
+                                        } catch (e: Exception) { }
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    "应用反馈",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textDecoration = TextDecoration.Underline,
+                                    modifier = Modifier.clickable { showFeedbackDialog = true }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1676,6 +1799,29 @@ if (settings.exportMode != "FULL_EXPORT") {
             ) {
                 Icon(imageVector = Icons.Default.KeyboardArrowDown, contentDescription = "滑动到底部", tint = Color.White, modifier = Modifier.size(32.dp))
             }
+        }
+    }
+}
+
+// 关于卡片里的横幅图片（图床直链），留空则不显示
+private const val ABOUT_BANNER_URL = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
+
+private suspend fun loadUrlBitmap(url: String): ImageBitmap? {
+    if (url.isBlank()) return null
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        var conn: java.net.HttpURLConnection? = null
+        try {
+            conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                instanceFollowRedirects = true
+            }
+            if (conn.responseCode != 200) return@withContext null
+            conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() }
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
         }
     }
 }
