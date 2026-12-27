@@ -118,52 +118,59 @@ fun SettingsScreen(
     var invalidPathValue by remember { mutableStateOf("") }
     var showFileTreePreviewDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
+    var feedbackContent by remember { mutableStateOf("") }
+    var feedbackEmail by remember { mutableStateOf("") }
     if (showFeedbackDialog) {
         val fbCtx = LocalContext.current
         AlertDialog(
             onDismissRequest = { showFeedbackDialog = false },
-            title = { Text("反馈") },
+            title = { Text("应用反馈") },
             text = {
                 Column {
-                    Text("遇到问题或有建议，可以发送邮件，也可以使用在线反馈。", fontSize = 14.sp, lineHeight = 20.sp)
+                    OutlinedTextField(
+                        value = feedbackContent,
+                        onValueChange = { feedbackContent = it },
+                        label = { Text("反馈内容") },
+                        placeholder = { Text("说说遇到的问题或建议") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
+                        maxLines = 6
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("邮箱：", fontSize = 14.sp)
-                        Text(
-                            "3952564365@qq.com",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            textDecoration = TextDecoration.Underline,
-                            modifier = Modifier.clickable {
-                                try {
-                                    fbCtx.startActivity(
-                                        android.content.Intent(
-                                            android.content.Intent.ACTION_SENDTO,
-                                            android.net.Uri.parse("mailto:3952564365@qq.com")
-                                        )
-                                    )
-                                } catch (e: Exception) {
-                                    // 没有邮件客户端时忽略
-                                }
-                            }
-                        )
-                    }
+                    OutlinedTextField(
+                        value = feedbackEmail,
+                        onValueChange = { feedbackEmail = it },
+                        label = { Text("你的邮箱（可选）") },
+                        placeholder = { Text("方便回复你") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    showFeedbackDialog = false
-                    try {
-                        fbCtx.startActivity(
-                            android.content.Intent(
-                                android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://download.uuk.pp.ua/?dl=%E8%BD%AF%E4%BB%B6/TUB_Code_v3.8.1%20%E6%9C%80%E6%96%B0%E7%89%88.apk&fb=1")
+                TextButton(
+                    enabled = feedbackContent.isNotBlank(),
+                    onClick = {
+                        val emailText = feedbackEmail.trim().ifBlank { "对方未留回执邮箱（无法回复）" }
+                        val contentText = "【TUB_Code 应用反馈】\n\n" +
+                            "反馈内容：\n" + feedbackContent.trim() + "\n\n" +
+                            "反馈人邮箱：" + emailText + "\n" +
+                            "应用版本：TUB_Code v3.9.4"
+                        val url = "https://tubr.uuk.pp.ua/services/mail/?" +
+                            "subject=" + android.net.Uri.encode("TUB_Code 应用反馈") +
+                            "&content=" + android.net.Uri.encode(contentText) +
+                            "&html=0"
+                        showFeedbackDialog = false
+                        feedbackContent = ""
+                        feedbackEmail = ""
+                        try {
+                            fbCtx.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
                             )
-                        )
-                    } catch (e: Exception) {
-                        // 没有浏览器时忽略
+                        } catch (e: Exception) {
+                            // 没有浏览器时忽略
+                        }
                     }
-                }) { Text("使用在线反馈") }
+                ) { Text("发送") }
             },
             dismissButton = {
                 TextButton(onClick = { showFeedbackDialog = false }) { Text("取消") }
