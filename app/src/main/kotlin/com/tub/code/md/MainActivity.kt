@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
             if (showPermissionDialog) {
                 AlertDialog(
-                    onDismissRequest = { /* 重要错误提示，需选择确定或查看修复 */ },
+                    onDismissRequest = { showPermissionDialog = false },
                     title = { Text("创建文件失败") },
                     text = { Text("写入文件时发生错误，可能是没有授予存储权限，或系统限制了写入操作。") },
                     confirmButton = {
@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
             // 公告被设为“不再提醒”时，点击公告按钮先确认是否清除不再提醒并重新查看
             if (showAnnouncementConfirm) {
                 AlertDialog(
-                    onDismissRequest = { /* 重要确认，需点取消或确认查看 */ },
+                    onDismissRequest = { showAnnouncementConfirm = false },
                     icon = {
                         Icon(
                             Icons.Default.Warning,
@@ -383,7 +383,7 @@ fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}
     if (pendingBinary != null) {
         val pb = pendingBinary!!
         AlertDialog(
-            onDismissRequest = { /* 重要确认，需点取消或继续 */ },
+            onDismissRequest = { viewModel.cancelBinaryConfirm() },
             icon = {
                 Icon(
                     Icons.Default.Warning,

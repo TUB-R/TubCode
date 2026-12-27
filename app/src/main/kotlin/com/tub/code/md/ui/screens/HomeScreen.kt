@@ -90,7 +90,7 @@ fun HomeScreen(
 
     if (showClearConfirmDialog) {
         AlertDialog(
-            onDismissRequest = { /* 清空历史属于重要操作，需点取消或确认 */ },
+            onDismissRequest = { showClearConfirmDialog = false },
             title = { Text("清空历史记录") },
             text = { Text("确定要清空所有历史记录吗？此操作不可恢复。") },
             confirmButton = {

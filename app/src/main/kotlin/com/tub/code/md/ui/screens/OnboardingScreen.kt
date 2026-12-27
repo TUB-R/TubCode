@@ -129,7 +129,7 @@ fun OnboardingScreen(
         val fullyFailed = r.successItems.isEmpty() && hasFailure
         val allGood = !hasFailure && r.versionMatch && r.warningItems.isEmpty()
         AlertDialog(
-            onDismissRequest = { /* 重要结果弹窗，需点确定或怎么撤销 */ },
+            onDismissRequest = { showImportResultDialog = false },
             icon = {
                 Icon(
                     if (allGood) Icons.Default.CheckCircle else Icons.Default.Warning,

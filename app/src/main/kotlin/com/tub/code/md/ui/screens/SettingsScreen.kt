@@ -401,7 +401,7 @@ fun SettingsScreen(
             }
         }
         AlertDialog(
-            onDismissRequest = { /* 恢复出厂确认，需点取消或确认清空 */ },
+            onDismissRequest = { showImportResetConfirmDialog = false },
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE53935)) },
             title = { Text("确认清空数据并导入配置？") },
             text = {
@@ -711,7 +711,7 @@ fun SettingsScreen(
     if (showDeleteConfirmDialog && ruleToDelete != null) {
         val (rule, isHard) = ruleToDelete!!
         AlertDialog(
-            onDismissRequest = { /* 删除规则确认，需点取消或确认删除 */ },
+            onDismissRequest = { showDeleteConfirmDialog = false; ruleToDelete = null },
             title = { Text("确认删除") },
             text = { Text("是否删除${if (isHard) "重排除" else "软排除"}规则：\n$rule ？") },
             confirmButton = {
@@ -848,7 +848,7 @@ fun SettingsScreen(
     if (promptToDelete != null) {
         val target = promptToDelete!!
         AlertDialog(
-            onDismissRequest = { /* 删除提示词确认，需点取消或删除 */ },
+            onDismissRequest = { promptToDelete = null },
             title = { Text("删除提示词") },
             text = { Text("确定删除「${target.title}」吗？此操作不可恢复。") },
             confirmButton = {
