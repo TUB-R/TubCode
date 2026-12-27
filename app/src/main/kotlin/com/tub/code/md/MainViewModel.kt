@@ -834,7 +834,8 @@ class MainViewModel : ViewModel() {
                 val root = JSONObject().apply {
                     put("app", "TUB_GD")
                     put("appVersion", currentAppVersion(context))
-                    put("version", 1)
+                    // version 2：排除规则数组里包含内置默认规则（可直接还原删除状态）；version 1 为旧版（默认规则不写入数组，导入时需自动补齐）
+                    put("version", 2)
                     put("exportTime", System.currentTimeMillis())
                     put("settings", sJson)
                     put("history", historyJson)
@@ -926,14 +927,20 @@ class MainViewModel : ViewModel() {
                 val sJson = root.optJSONObject("settings")
                 if (sJson != null) {
                     settingsTotalCount = 19
+                    // reasoningLevel / planMode 是 v3.8.1 旧配置里的字段，当前版本已移除，识别为旧字段而不是“未知属性”
+                    val deprecatedSettingsKeys = setOf("reasoningLevel", "planMode")
                     val knownSettingsKeys = setOf(
                         "themeMode", "outputPath", "format", "exportMode", "promptMode",
                         "customPromptPath", "softExcludeRules", "hardExcludeRules",
                         "maxFileSizeKb", "maxHistoryCount", "showGlobalFileSize",
                         "onboardingCompleted", "customPrompts", "selectedCustomPromptId",
                         "androidAppMode", "preferredMode", "configPlatform", "fileTreePreviewMode",
-            "explorePrompt"
-                    )
+                        "explorePrompt"
+                    ) + deprecatedSettingsKeys
+                    val deprecatedPresent = deprecatedSettingsKeys.filter { sJson.has(it) }
+                    if (deprecatedPresent.isNotEmpty()) {
+                        warningItems.add("已忽略旧版本字段：${deprecatedPresent.joinToString(", ")}（这些设置在当前版本已移除）")
+                    }
                     val unknownSettings = sJson.keys().asSequence().filter { it !in knownSettingsKeys }.toList()
                     if (unknownSettings.isNotEmpty()) {
                         warningItems.add("设置中发现 ${unknownSettings.size} 个未知属性（${unknownSettings.joinToString(", ")}），可能是新版本配置，当前版本不受影响")
@@ -1001,19 +1008,43 @@ class MainViewModel : ViewModel() {
                         }
                         val importedSelectedId = sJson.optString("selectedCustomPromptId", "")
                         val cur = settings.value
+
+                        // 提示词模式兼容：旧版 TUB_STYLE → TUB_GD；已停用的 APP_TUB/TUB_APP/GENERAL/ADVANCED → TUB_PY
+                        val rawPromptMode = sJson.optString("promptMode", cur.promptMode)
+                        val mappedPromptMode = when (rawPromptMode) {
+                            "TUB_STYLE" -> "TUB_GD"
+                            "APP_TUB", "TUB_APP", "GENERAL", "ADVANCED" -> "TUB_PY"
+                            else -> rawPromptMode
+                        }
+                        if (mappedPromptMode != rawPromptMode) {
+                            warningItems.add("提示词模式已自动兼容：$rawPromptMode → $mappedPromptMode")
+                        }
+
+                        // 排除规则兼容：config version < 2 的旧备份里只有用户规则，内置默认规则以前靠代码隐式生效，
+                        // 导入时自动补齐内置默认软/硬排除，保证旧备份行为和当时一致；新备份（version 2）原样还原（包含用户删除内置规则后的状态）。
+                        val configFormatVersion = root.optInt("version", 1)
+                        val isLegacyRulesConfig = configFormatVersion < 2
+                        val importedSoftRaw = parseSet("softExcludeRules", cur.softExcludeRules)
+                        val importedHardRaw = parseSet("hardExcludeRules", cur.hardExcludeRules)
+                        val builtinSoftDefaults = SourceMergeUtils.DEFAULT_SOFT_EXTS
+                        val builtinHardDefaults = SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }.toSet()
+                        val appliedSoftRules = if (isLegacyRulesConfig) importedSoftRaw + builtinSoftDefaults else importedSoftRaw
+                        val appliedHardRules = if (isLegacyRulesConfig) importedHardRaw + builtinHardDefaults else importedHardRaw
+                        if (isLegacyRulesConfig) {
+                            val addedSoft = (appliedSoftRules - importedSoftRaw).size
+                            val addedHard = (appliedHardRules - importedHardRaw).size
+                            warningItems.add("旧版本配置已自动补齐内置默认排除规则（软排除 $addedSoft 项、重排除 $addedHard 项）")
+                        }
+
                         val newSettings = cur.copy(
                             themeMode = sJson.optInt("themeMode", cur.themeMode),
                             outputPath = sJson.optString("outputPath", cur.outputPath),
                             format = sJson.optString("format", cur.format),
                             exportMode = sJson.optString("exportMode", cur.exportMode),
-                            promptMode = when (val pm = sJson.optString("promptMode", cur.promptMode)) {
-                    "TUB_STYLE" -> "TUB_GD"
-                    "APP_TUB", "TUB_APP", "GENERAL", "ADVANCED" -> "TUB_PY"
-                    else -> pm
-                },
+                            promptMode = mappedPromptMode,
                             customPromptPath = sJson.optString("customPromptPath", cur.customPromptPath),
-                            softExcludeRules = parseSet("softExcludeRules", cur.softExcludeRules),
-                            hardExcludeRules = parseSet("hardExcludeRules", cur.hardExcludeRules),
+                            softExcludeRules = appliedSoftRules,
+                            hardExcludeRules = appliedHardRules,
                             maxFileSizeKb = sJson.optInt("maxFileSizeKb", cur.maxFileSizeKb),
                             maxHistoryCount = sJson.optInt("maxHistoryCount", cur.maxHistoryCount),
                             showGlobalFileSize = sJson.optBoolean("showGlobalFileSize", cur.showGlobalFileSize),
@@ -1036,15 +1067,23 @@ class MainViewModel : ViewModel() {
                         } else {
                             updateSettings { newSettings }
                         }
-                        successItems.add("设置")
+                        successItems.add("设置（已同步 $settingsSuccessCount/${expectedTypes.size} 项）")
+                        if (customPromptsSuccessCount > 0) {
+                            successItems.add("自定义提示词（$customPromptsSuccessCount 个）")
+                        }
 
-                        val keyFields = listOf(
+                        // 缺失字段：不阻塞导入，分别提示核心字段与可选字段，均已沿用当前设置
+                        val coreKeyFields = listOf(
                             "themeMode", "outputPath", "format", "exportMode",
                             "promptMode", "softExcludeRules", "hardExcludeRules"
                         )
-                        val missing = keyFields.filter { !sJson.has(it) }
-                        if (missing.isNotEmpty()) {
-                            failedItems.add("部分设置项缺失（${missing.joinToString(", ")}），已使用默认值")
+                        val missingCore = coreKeyFields.filter { !sJson.has(it) }
+                        val missingOptional = knownSettingsKeys.filter { it !in deprecatedSettingsKeys && !coreKeyFields.contains(it) && !sJson.has(it) }
+                        if (missingCore.isNotEmpty()) {
+                            warningItems.add("配置文件缺少核心设置项（${missingCore.joinToString(", ")}），已沿用当前设置")
+                        }
+                        if (missingOptional.isNotEmpty()) {
+                            warningItems.add("配置文件缺少部分设置项（${missingOptional.joinToString(", ")}），已沿用当前设置")
                         }
                     } catch (e: Exception) {
                         failedItems.add("设置解析失败: ${e.message}")
@@ -1062,16 +1101,22 @@ class MainViewModel : ViewModel() {
                         for (i in 0 until historyJson.length()) {
                             try {
                                 val obj = historyJson.getJSONObject(i)
-                                list.add(ExportResult(
-                                    fileName = obj.getString("fileName"),
-                                    filePath = obj.getString("filePath"),
-                                    charCount = obj.getInt("charCount"),
-                                    tokenCount = obj.getInt("tokenCount"),
-                                    lineCount = obj.getInt("lineCount"),
-                                    fullText = obj.getString("fullText"),
-                                    godotVersion = obj.optString("godotVersion", "4.x"),
-                                    timestamp = obj.getLong("timestamp")
-                                ))
+                                val obj = historyJson.getJSONObject(i)
+                                val fileName = obj.optString("fileName", "")
+                                if (fileName.isBlank()) {
+                                    failedCount++
+                                } else {
+                                    list.add(ExportResult(
+                                        fileName = fileName,
+                                        filePath = obj.optString("filePath", ""),
+                                        charCount = obj.optInt("charCount", 0),
+                                        tokenCount = obj.optInt("tokenCount", 0),
+                                        lineCount = obj.optInt("lineCount", 0),
+                                        fullText = obj.optString("fullText", ""),
+                                        godotVersion = obj.optString("godotVersion", "4.x"),
+                                        timestamp = obj.optLong("timestamp", 0L)
+                                    ))
+                                }
                             } catch (e: Exception) {
                                 failedCount++
                             }
@@ -1080,7 +1125,7 @@ class MainViewModel : ViewModel() {
                         if (!deferApply) saveHistoryToDisk(list)
                         historySuccessCount = list.size
                         if (list.isNotEmpty()) successItems.add("历史记录 (${list.size} 条)")
-                        if (failedCount > 0) failedItems.add("${failedCount} 条历史记录解析失败")
+                        if (failedCount > 0) failedItems.add("${failedCount} 条历史记录解析失败（已跳过）")
                     } catch (e: Exception) {
                         failedItems.add("历史记录解析失败: ${e.message}")
                     }

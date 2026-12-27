@@ -336,7 +336,9 @@ fun SettingsScreen(
 
     if (pendingImportResult != null) {
         val r = pendingImportResult!!
-                val allGood = r.failedItems.isEmpty() && r.versionMatch
+        val hasFailure = r.failedItems.isNotEmpty()
+        val fullyFailed = r.successItems.isEmpty() && hasFailure
+        val allGood = !hasFailure && r.versionMatch && r.warningItems.isEmpty()
         AlertDialog(
             onDismissRequest = { /* 强制二选一 */ },
             icon = {
@@ -345,12 +347,22 @@ fun SettingsScreen(
                     contentDescription = null,
                     tint = when {
                         allGood -> Color(0xFF4CAF50)
+                        fullyFailed -> MaterialTheme.colorScheme.error
                         !r.versionMatch -> Color(0xFFFF9800)
-                        else -> MaterialTheme.colorScheme.error
+                        hasFailure -> Color(0xFFFF9800)
+                        else -> Color(0xFF4CAF50)
                     }
                 )
             },
-            title = { Text("导入成功 [${r.successCount}/${r.totalCount}]") },
+            title = {
+                Text(
+                    when {
+                        fullyFailed -> "导入失败 [${r.successCount}/${r.totalCount}]"
+                        hasFailure -> "部分导入成功 [${r.successCount}/${r.totalCount}]"
+                        else -> "导入完成 [${r.successCount}/${r.totalCount}]"
+                    }
+                )
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     // 版本状态
@@ -364,7 +376,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             if (r.versionMatch) "版本匹配：v${r.currentVersion}"
-                            else "版本不匹配：配置 v${r.configVersion} · 当前 v${r.currentVersion}",
+                            else "版本不同：配置 v${r.configVersion} · 当前 v${r.currentVersion}（已自动兼容转换）",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 17.sp,
@@ -372,7 +384,36 @@ fun SettingsScreen(
                         )
                     }
 
-                    // 未知属性警告
+                    // 成功项
+                    if (r.successItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        r.successItems.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF4CAF50).copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4CAF50),
+                                    modifier = Modifier.size(15.dp).padding(top = 1.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    item,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = Color(0xFF2E7D32)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+
+                    // 兼容提示 / 警告
                     if (r.warningItems.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(10.dp))
                         r.warningItems.forEach { item ->
@@ -434,17 +475,15 @@ fun SettingsScreen(
                         )
                     }
 
-                    if (!allGood) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "如不满意，可撤销回到导入前的状态。",
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "如不满意，可点「撤销」回到导入前的设置和历史记录。",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                    )
                 }
             },
             confirmButton = {
