@@ -57,6 +57,7 @@ import com.tub.code.md.AppSettings
 import com.tub.code.md.ImportResult
 import com.tub.code.md.CustomPrompt
 import com.tub.code.md.utils.SourceMergeUtils
+import com.tub.code.md.utils.AboutBannerCache
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -1734,8 +1735,8 @@ if (settings.exportMode != "FULL_EXPORT") {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val appVersion = remember { appVersionName(context) }
-                    val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL_FILE_PROXY) {
-                        value = loadUrlBitmap(context.applicationContext, ABOUT_BANNER_URL_FALLBACK)
+                    val banner by produceState<ImageBitmap?>(initialValue = null) {
+                        value = AboutBannerCache.load(context.applicationContext)
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(260.dp).clickable {
                         try {
@@ -1893,101 +1894,11 @@ private fun BuiltinRulesToggleChip(expanded: Boolean, text: String, isHard: Bool
     )
 }
 
-// 关于卡片里的横幅图片：链接放在仓库根目录 about_banner.txt（文件里只有链接），
-// 先走 gh-proxy 拉取一次，失败再直连 GitHub raw 一次；两个都失败用兜底直链
-private const val ABOUT_BANNER_URL_FILE_RAW = "https://raw.githubusercontent.com/TUB-R/TubCode/main/about_banner.txt"
-private const val ABOUT_BANNER_URL_FILE_PROXY = "https://gh-proxy.org/$ABOUT_BANNER_URL_FILE_RAW"
-private const val ABOUT_BANNER_URL_FALLBACK = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
-
 private fun appVersionName(context: android.content.Context): String {
     return try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
     } catch (e: Exception) {
         ""
-    }
-}
-
-private suspend fun loadUrlBitmap(context: android.content.Context, fallbackUrl: String): ImageBitmap? {
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        fun decode(bytes: ByteArray): ImageBitmap? {
-            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: return null
-            // 按 EXIF 方向旋转，避免相机拍的图片被横竖放错
-            val orientation = try {
-                android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
-                    .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
-            } catch (e: Exception) {
-                android.media.ExifInterface.ORIENTATION_NORMAL
-            }
-            val matrix = android.graphics.Matrix()
-            when (orientation) {
-                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-                android.media.ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
-                android.media.ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
-            }
-            val fixed = if (orientation == android.media.ExifInterface.ORIENTATION_NORMAL) bmp
-                else android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-            return fixed.asImageBitmap()
-        }
-
-        // 只请求一次，不重试
-        fun httpGetOnce(url: String): ByteArray? {
-            var conn: java.net.HttpURLConnection? = null
-            return try {
-                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    instanceFollowRedirects = true
-                }
-                if (conn.responseCode != 200) null else conn.inputStream.use { it.readBytes() }
-            } catch (e: Exception) {
-                null
-            } finally {
-                runCatching { conn?.disconnect() }
-            }
-        }
-
-        val cacheDir = context.cacheDir
-        val cacheFile = java.io.File(cacheDir, "about_banner_cache.img")
-        val dateFile = java.io.File(cacheDir, "about_banner_cache.date")
-        // 按自然日缓存：当天 00:00 之前获取的缓存，过了 0 点就重新拉取
-        val today = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(java.util.Date())
-        val cachedDate = runCatching { dateFile.readText().trim() }.getOrNull()
-        if (cacheFile.exists() && cacheFile.length() > 0 && cachedDate == today) {
-            val cachedBytes = runCatching { cacheFile.readBytes() }.getOrNull()
-            val cachedBitmap = cachedBytes?.let { decode(it) }
-            if (cachedBitmap != null) return@withContext cachedBitmap
-        }
-
-        fun fetchBannerUrl(url: String): String? {
-            val bytes = httpGetOnce(url) ?: return null
-            val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
-            return text.takeIf {
-                (it.startsWith("https://") || it.startsWith("http://")) && it.length < 500 && !it.contains('\n')
-            }
-        }
-
-        // 优先 gh-proxy，失败换 GitHub raw，都失败用兜底直链
-        val bannerUrl = fetchBannerUrl(ABOUT_BANNER_URL_FILE_PROXY)
-            ?: fetchBannerUrl(ABOUT_BANNER_URL_FILE_RAW)
-            ?: fallbackUrl
-        val bytes = httpGetOnce(bannerUrl)
-        val bmp = bytes?.let { decode(it) }
-        if (bmp != null) {
-            runCatching {
-                cacheFile.writeBytes(bytes)
-                dateFile.writeText(today)
-            }
-            return@withContext bmp
-        }
-
-        // 网络失败时，若有旧缓存先兜底显示
-        val oldBytes = if (cacheFile.exists()) runCatching { cacheFile.readBytes() }.getOrNull() else null
-        oldBytes?.let { decode(it) }
     }
 }
 

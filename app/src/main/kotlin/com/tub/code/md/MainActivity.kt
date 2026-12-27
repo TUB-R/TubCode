@@ -44,6 +44,7 @@ import com.tub.code.md.ui.screens.HomeScreen
 import com.tub.code.md.ui.screens.ResultScreen
 import com.tub.code.md.ui.screens.MultiFileScreen
 import com.tub.code.md.ui.screens.SettingsScreen
+import com.tub.code.md.utils.AboutBannerCache
 import com.tub.code.md.ui.screens.OnboardingScreen
 import com.tub.code.md.ui.screens.PermissionFixScreen
 import com.tub.code.md.ui.theme.AppTheme
@@ -157,7 +158,9 @@ class MainActivity : ComponentActivity() {
             val openAnnouncement: () -> Unit = { fetchPopupOnce() }
 
             // 启动时拉一次云端 popup.json：Show 就弹；Skip 用 Toast 小提示（失败 / 云端关闭 / 已不再提醒）
+            // 同时一并拉取关于卡片横幅链接，链接有变化才提前下载新图到本地缓存
             LaunchedEffect(Unit) {
+                launch { AboutBannerCache.refresh(context) }
                 when (val result = com.tub.code.md.utils.RemotePopup.fetch(context)) {
                     is com.tub.code.md.utils.RemotePopup.FetchResult.Show -> {
                         if (result.popup.toast.isNotBlank()) {
