@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tub.code.md.utils.AboutBannerCache
+import com.tub.code.md.utils.RemotePopup
 import com.tub.code.md.utils.SourceMergeUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -132,6 +134,7 @@ class MainViewModel : ViewModel() {
     private var preImportSettings: AppSettings? = null
     private var preImportHistory: List<ExportResult>? = null
     private var isImportDeferred: Boolean = false
+    private var clearLocalStateOnOnboardingComplete: Boolean = false
 
     private lateinit var appContext: Context
 
@@ -987,7 +990,7 @@ class MainViewModel : ViewModel() {
                         val promptsArr = sJson.optJSONArray("customPrompts")
                         val hasPromptsArray = sJson.has("customPrompts") && promptsArr != null
                         customPromptsTotalCount = if (hasPromptsArray) promptsArr!!.length() else 0
-                        // 配置里没有 customPrompts（或类型不对）：沿用当前自定义提示词；明确给了数组（包括 []）才替换
+                        // 导入是直接覆盖：配置里没有 customPrompts（或类型不对）就按空列表默认占位处理
                         val importedPrompts = mutableListOf<CustomPrompt>()
                         if (hasPromptsArray) {
                             val arr = promptsArr!!
@@ -1002,13 +1005,8 @@ class MainViewModel : ViewModel() {
                                     customPromptsSuccessCount++
                                 } catch (_: Exception) {}
                             }
-                        } else {
-                            importedPrompts.addAll(cur.customPrompts)
                         }
-                        val rawSelectedId = sJson.optString(
-                            "selectedCustomPromptId",
-                            if (hasPromptsArray) "" else cur.selectedCustomPromptId
-                        )
+                        val rawSelectedId = sJson.optString("selectedCustomPromptId", "")
                         val importedSelectedId = if (rawSelectedId.isNotBlank() && importedPrompts.any { it.id == rawSelectedId }) rawSelectedId else ""
                         if (rawSelectedId.isNotBlank() && importedSelectedId.isEmpty()) {
                             warningItems.add("配置中选中的自定义提示词不存在，已清除选中状态")
@@ -1090,12 +1088,19 @@ class MainViewModel : ViewModel() {
                             "promptMode", "softExcludeRules", "hardExcludeRules"
                         )
                         val missingCore = coreKeyFields.filter { !sJson.has(it) }
-                        val missingOptional = knownSettingsKeys.filter { it !in deprecatedSettingsKeys && !coreKeyFields.contains(it) && !sJson.has(it) }
+                        val missingOptional = knownSettingsKeys.filter {
+                            it !in deprecatedSettingsKeys && !coreKeyFields.contains(it) &&
+                                it != "customPrompts" && it != "selectedCustomPromptId" && !sJson.has(it)
+                        }
+                        val missingPromptKeys = listOf("customPrompts", "selectedCustomPromptId").filter { !sJson.has(it) }
                         if (missingCore.isNotEmpty()) {
                             warningItems.add("配置文件缺少核心设置项（${missingCore.joinToString(", ")}），已沿用当前设置")
                         }
                         if (missingOptional.isNotEmpty()) {
                             warningItems.add("配置文件缺少部分设置项（${missingOptional.joinToString(", ")}），已沿用当前设置")
+                        }
+                        if (missingPromptKeys.isNotEmpty()) {
+                            warningItems.add("配置文件缺少 ${missingPromptKeys.joinToString(", ")}，已按空提示词默认占位处理")
                         }
                     } catch (e: Exception) {
                         failedItems.add("设置解析失败: ${e.message}")
@@ -1104,59 +1109,68 @@ class MainViewModel : ViewModel() {
                     failedItems.add("配置中缺少「设置」数据")
                 }
 
+                // 导入直接覆盖：配置里没有 history 或 history 为 [] 都按清空处理
                 val historyJson = root.optJSONArray("history")
-                if (root.has("history") && historyJson != null) {
-                    historyTotalCount = historyJson.length()
-                    try {
-                        val list = mutableListOf<ExportResult>()
-                        var failedCount = 0
-                        for (i in 0 until historyJson.length()) {
-                            try {
-                                val obj = historyJson.getJSONObject(i)
-                                val fileName = obj.optString("fileName", "")
-                                if (fileName.isBlank()) {
-                                    failedCount++
-                                } else {
-                                    list.add(ExportResult(
-                                        fileName = fileName,
-                                        filePath = obj.optString("filePath", ""),
-                                        charCount = obj.optInt("charCount", 0),
-                                        tokenCount = obj.optInt("tokenCount", 0),
-                                        lineCount = obj.optInt("lineCount", 0),
-                                        fullText = obj.optString("fullText", ""),
-                                        godotVersion = obj.optString("godotVersion", "4.x"),
-                                        timestamp = obj.optLong("timestamp", 0L)
-                                    ))
-                                }
-                            } catch (e: Exception) {
+                if (!root.has("history")) {
+                    warningItems.add("配置未包含历史记录，已清空当前历史")
+                } else if (historyJson == null) {
+                    warningItems.add("配置中的历史记录格式不正确，已按空历史覆盖")
+                }
+                val historyArray = historyJson ?: JSONArray()
+                historyTotalCount = historyArray.length()
+                try {
+                    val list = mutableListOf<ExportResult>()
+                    var failedCount = 0
+                    for (i in 0 until historyArray.length()) {
+                        try {
+                            val obj = historyArray.getJSONObject(i)
+                            val fileName = obj.optString("fileName", "")
+                            if (fileName.isBlank()) {
                                 failedCount++
-                            }
-                        }
-                        // 按配置替换历史：不在新历史里的旧内部原文件同步清理（配置给 [] 就是清空历史）
-                        val newKeys = list.map { it.filePath to it.fileName }.toSet()
-                        deleteInternalHistoryFiles(historyList.value, keep = newKeys)
-                        historyList.value = list
-                        if (!deferApply) {
-                            if (list.isEmpty()) {
-                                if (historyFile.exists()) historyFile.delete()
                             } else {
-                                saveHistoryToDisk(list)
+                                list.add(ExportResult(
+                                    fileName = fileName,
+                                    filePath = obj.optString("filePath", ""),
+                                    charCount = obj.optInt("charCount", 0),
+                                    tokenCount = obj.optInt("tokenCount", 0),
+                                    lineCount = obj.optInt("lineCount", 0),
+                                    fullText = obj.optString("fullText", ""),
+                                    godotVersion = obj.optString("godotVersion", "4.x"),
+                                    timestamp = obj.optLong("timestamp", 0L)
+                                ))
                             }
+                        } catch (e: Exception) {
+                            failedCount++
                         }
-                        historySuccessCount = list.size
-                        if (list.isEmpty()) {
-                            successItems.add("历史记录（已清空）")
-                        } else {
-                            successItems.add("历史记录 (${list.size} 条)")
-                        }
-                        if (failedCount > 0) failedItems.add("${failedCount} 条历史记录解析失败（已跳过）")
-                    } catch (e: Exception) {
-                        failedItems.add("历史记录解析失败: ${e.message}")
                     }
-                } else if (!root.has("history")) {
-                    warningItems.add("配置未包含历史记录，已保留当前历史")
+                    // 按配置覆盖历史：不在新历史里的旧内部原文件同步清理（延迟导入等确认后清理）
+                    val newKeys = list.map { it.filePath to it.fileName }.toSet()
+                    if (!deferApply) deleteInternalHistoryFiles(historyList.value, keep = newKeys)
+                    historyList.value = list
+                    if (!deferApply) {
+                        if (list.isEmpty()) {
+                            if (historyFile.exists()) historyFile.delete()
+                        } else {
+                            saveHistoryToDisk(list)
+                        }
+                    }
+                    historySuccessCount = list.size
+                    if (list.isEmpty()) {
+                        successItems.add("历史记录（已清空）")
+                    } else {
+                        successItems.add("历史记录 (${list.size} 条)")
+                    }
+                    if (failedCount > 0) failedItems.add("${failedCount} 条历史记录解析失败（已跳过）")
+                } catch (e: Exception) {
+                    failedItems.add("历史记录解析失败: ${e.message}")
+                }
+
+                // 导入后清理“不再提醒”指纹和关于卡片横幅的链接/图片缓存记录
+                if (deferApply) {
+                    clearLocalStateOnOnboardingComplete = true
                 } else {
-                    warningItems.add("配置中的历史记录格式不正确，已保留当前历史")
+                    RemotePopup.clearDismissed(context)
+                    AboutBannerCache.clear(context)
                 }
 
                 val result = ImportResult(
@@ -1202,6 +1216,7 @@ class MainViewModel : ViewModel() {
             saveHistoryToDisk(h)
         }
         isImportDeferred = false
+        clearLocalStateOnOnboardingComplete = false
         preImportSettings = null
         preImportHistory = null
     }
@@ -1505,6 +1520,21 @@ class MainViewModel : ViewModel() {
             if (historyFile.exists()) historyFile.delete()
         } else {
             saveHistoryToDisk(historyList.value)
+        }
+        if (isImportDeferred) {
+            val oldHistory = preImportHistory
+            if (oldHistory != null) {
+                val newKeys = historyList.value.map { it.filePath to it.fileName }.toSet()
+                deleteInternalHistoryFiles(oldHistory, keep = newKeys)
+                if (historyList.value.isEmpty() && historyFile.exists()) historyFile.delete()
+            }
+        }
+        if (clearLocalStateOnOnboardingComplete) {
+            if (::appContext.isInitialized) {
+                RemotePopup.clearDismissed(appContext)
+                AboutBannerCache.clear(appContext)
+            }
+            clearLocalStateOnOnboardingComplete = false
         }
         isImportDeferred = false
         preImportSettings = null

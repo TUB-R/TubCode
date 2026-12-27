@@ -75,6 +75,14 @@ object AboutBannerCache {
         return refresh(context)
     }
 
+    // 导入配置时清理横幅的链接与图片缓存记录
+    fun clear(context: Context) {
+        val appCtx = context.applicationContext
+        runCatching { File(appCtx.cacheDir, CACHE_IMAGE_NAME).delete() }
+        runCatching { File(appCtx.cacheDir, CACHE_URL_NAME).delete() }
+        runCatching { File(appCtx.cacheDir, OLD_DATE_NAME).delete() }
+    }
+
     private fun readBitmap(file: File): ImageBitmap? {
         if (!file.exists() || file.length() <= 0) return null
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
