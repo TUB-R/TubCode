@@ -51,7 +51,7 @@ fun MultiFileScreen(
 
     if (showForceIncludeConfirm) {
         AlertDialog(
-            onDismissRequest = { showForceIncludeConfirm = false },
+            onDismissRequest = { /* 包含原始内容确认：避免误触丢失已选文件处理流程，需明确返回修改或仍然包含 */ },
             title = { Text("确认包含原始内容？") },
             text = {
                 Column {

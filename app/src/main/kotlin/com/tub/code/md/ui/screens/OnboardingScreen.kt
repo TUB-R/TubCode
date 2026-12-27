@@ -129,7 +129,7 @@ fun OnboardingScreen(
         val fullyFailed = r.successItems.isEmpty() && hasFailure
         val allGood = !hasFailure && r.versionMatch && r.warningItems.isEmpty()
         AlertDialog(
-            onDismissRequest = { showImportResultDialog = false },
+            onDismissRequest = { /* 导入结果：避免误触漏看成功/失败信息，需明确点确定或怎么撤销 */ },
             icon = {
                 Icon(
                     if (allGood) Icons.Default.CheckCircle else Icons.Default.Warning,
@@ -278,7 +278,7 @@ fun OnboardingScreen(
 
     if (showPathDialog) {
         AlertDialog(
-            onDismissRequest = { showPathDialog = false },
+            onDismissRequest = { /* 路径输入中：避免误触丢失已填内容 */ },
             title = { Text("修改导出路径") },
             text = {
                 OutlinedTextField(

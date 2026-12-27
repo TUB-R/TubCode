@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
             if (showPermissionDialog) {
                 AlertDialog(
-                    onDismissRequest = { showPermissionDialog = false },
+                    onDismissRequest = { /* 创建文件失败提示：必须明确点确定或查看修复，避免误触后不知道失败原因 */ },
                     title = { Text("创建文件失败") },
                     text = { Text("写入文件时发生错误，可能是没有授予存储权限，或系统限制了写入操作。") },
                     confirmButton = {
@@ -383,7 +383,7 @@ fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}
     if (pendingBinary != null) {
         val pb = pendingBinary!!
         AlertDialog(
-            onDismissRequest = { viewModel.cancelBinaryConfirm() },
+            onDismissRequest = { /* 二进制确认：避免误触丢失已扫描的待确认内容，需明确选择 */ },
             icon = {
                 Icon(
                     Icons.Default.Warning,

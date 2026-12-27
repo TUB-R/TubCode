@@ -356,7 +356,7 @@ fun SettingsScreen(
 
     if (showImportBackupDialog) {
         AlertDialog(
-            onDismissRequest = { showImportBackupDialog = false; pendingImportConfigUri = null },
+            onDismissRequest = { /* 导入流程关键选择：避免误触中断导入，需明确选择取消/不备份/备份 */ },
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE53935)) },
             title = { Text("需要备份当前配置吗？") },
             text = {
@@ -376,18 +376,24 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    showImportBackupDialog = false
-                    backupForResetInProgress = true
-                    val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(java.util.Date())
-                    exportConfigLauncher.launch("TUB_Code_Config_$ts.json")
-                }) { Text("备份当前配置") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showImportBackupDialog = false
+                        showImportResetConfirmDialog = true
+                    }) { Text("不备份，继续", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = {
+                        showImportBackupDialog = false
+                        backupForResetInProgress = true
+                        val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(java.util.Date())
+                        exportConfigLauncher.launch("TUB_Code_Config_$ts.json")
+                    }) { Text("备份当前配置") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showImportBackupDialog = false
-                    showImportResetConfirmDialog = true
-                }) { Text("不备份，继续", color = MaterialTheme.colorScheme.error) }
+                    pendingImportConfigUri = null
+                }) { Text("取消") }
             }
         )
     }
@@ -401,7 +407,7 @@ fun SettingsScreen(
             }
         }
         AlertDialog(
-            onDismissRequest = { showImportResetConfirmDialog = false },
+            onDismissRequest = { /* 恢复出厂确认：避免误触中断导入流程，需明确点取消或确认清空 */ },
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE53935)) },
             title = { Text("确认清空数据并导入配置？") },
             text = {
@@ -637,7 +643,7 @@ fun SettingsScreen(
             )
         }
         AlertDialog(
-            onDismissRequest = { showPathDialog = false },
+            onDismissRequest = { /* 路径输入中：避免误触丢失已填内容 */ },
             title = { Text("修改导出路径") },
             text = {
                 Column {
@@ -796,7 +802,7 @@ fun SettingsScreen(
         var newTitle by remember { mutableStateOf("") }
         var newContent by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showAddPromptDialog = false },
+            onDismissRequest = { /* 提示词输入中：避免误触丢失已填内容 */ },
             title = { Text("添加提示词") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -869,7 +875,7 @@ fun SettingsScreen(
         var editTitle by remember(editing.id) { mutableStateOf(editing.title) }
         var editContent by remember(editing.id) { mutableStateOf(editing.content) }
         AlertDialog(
-            onDismissRequest = { showEditPromptDialog = false; editingPrompt = null },
+            onDismissRequest = { /* 提示词编辑中：避免误触丢失已改内容 */ },
             title = { Text("编辑提示词") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -933,7 +939,7 @@ fun SettingsScreen(
         var isHardMode by remember { mutableStateOf(false) }
         
         AlertDialog(
-            onDismissRequest = { showAddRuleDialog = false },
+            onDismissRequest = { /* 规则输入中：避免误触丢失已填内容 */ },
             title = { Text("添加自定义过滤规则") },
             text = {
                 Column {
