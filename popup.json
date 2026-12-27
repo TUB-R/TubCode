@@ -1,0 +1,23 @@
+{
+  "id": "notice-01",
+  "enabled": true,
+  "title": "公告",
+  "content": "欢迎使用 TUB_Code。\n\n遇到问题可以去 GitHub 反馈。",
+  "dismissible": true,
+  "buttonCountdown": 2,
+  "options": [
+    {
+      "text": "去 GitHub 看看",
+      "action": "url",
+      "url": "https://github.com/TUB-R/TubCode"
+    },
+    {
+      "text": "不再提醒",
+      "action": "never"
+    },
+    {
+      "text": "知道了",
+      "action": "none"
+    }
+  ]
+}

@@ -35,7 +35,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -120,52 +119,85 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            var showVersionWarning by remember { mutableStateOf(false) }
-            val result by viewModel.result.collectAsState()
 
-            LaunchedEffect(result) {
-                val currentPromptMode = viewModel.settings.value.promptMode
-                val isGodotMode = currentPromptMode == "GENERAL" ||
-                    currentPromptMode == "ADVANCED" ||
-                    currentPromptMode == "TUB_GD"
-                if (result != null && result?.godotVersion == "Unknown" && isGodotMode) {
-                    showVersionWarning = true
-                } else {
-                    showVersionWarning = false
+
+            // ==================== 远程弹窗 ====================
+            var remotePopup by remember {
+                mutableStateOf<com.tub.code.md.utils.RemotePopup.Popup?>(null)
+            }
+
+            // 启动时拉一次云端 popup.json：Show 就弹；Skip 用 Toast 小提示（失败 / 云端关闭 / 已不再提醒）
+            LaunchedEffect(Unit) {
+                when (val result = com.tub.code.md.utils.RemotePopup.fetch(context)) {
+                    is com.tub.code.md.utils.RemotePopup.FetchResult.Show -> {
+                        remotePopup = result.popup
+                    }
+                    is com.tub.code.md.utils.RemotePopup.FetchResult.Skip -> {
+                        android.widget.Toast.makeText(
+                            context, result.message, android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
 
-            if (showVersionWarning) {
+            // 标题、正文、按钮文案与按钮动作全部由云端 popup.json 控制
+            remotePopup?.let { popup ->
+                // 按钮倒计时：倒计时结束前按钮不可点、弹窗也关不掉
+                var countdownLeft by remember(popup.id, popup.countdownSeconds) {
+                    mutableStateOf(popup.countdownSeconds)
+                }
+                LaunchedEffect(popup.id, popup.countdownSeconds) {
+                    countdownLeft = popup.countdownSeconds
+                    while (countdownLeft > 0) {
+                        kotlinx.coroutines.delay(1000L)
+                        countdownLeft -= 1
+                    }
+                }
+                val locked = countdownLeft > 0
+                val buttonLabel: (String) -> String = { text ->
+                    if (locked) "$text (${countdownLeft}s)" else text
+                }
                 AlertDialog(
-                    onDismissRequest = { showVersionWarning = false },
-                    icon = { Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFFFFC107)) },
-                    title = { Text("未检测到 Godot 版本") },
+                    onDismissRequest = { if (popup.dismissible && !locked) remotePopup = null },
+                    title = { Text(popup.title) },
                     text = {
-                        Column {
-                            Text(
-                                "在当前项目根目录下未找到 project.godot，或无法从 config/features 中解析出版本号。",
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                "本次生成将默认采用 Godot 4.x 通用规范，不会应用 4.4+ / 4.6+ / 4.7+ 的针对性微调。",
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                "若需获取精准的版本微调，请确保项目为 Godot 项目，或手动在 project.godot 中添加版本标识。",
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                            Text(popup.content, fontSize = 13.sp, lineHeight = 19.sp)
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = { showVersionWarning = false }) {
-                            Text("我知道了")
+                        popup.options.firstOrNull()?.let { opt ->
+                            TextButton(
+                                enabled = !locked,
+                                onClick = {
+                                    performPopupOption(context, popup.id, opt)
+                                    if (popup.dismissible ||
+                                        opt.action == com.tub.code.md.utils.RemotePopup.Action.NEVER
+                                    ) {
+                                        remotePopup = null
+                                    }
+                                }
+                            ) { Text(buttonLabel(opt.text)) }
+                        }
+                    },
+                    dismissButton = {
+                        val rest = popup.options.drop(1)
+                        if (rest.isNotEmpty()) {
+                            Row {
+                                rest.forEach { opt ->
+                                    TextButton(
+                                        enabled = !locked,
+                                        onClick = {
+                                            performPopupOption(context, popup.id, opt)
+                                            if (popup.dismissible ||
+                                                opt.action == com.tub.code.md.utils.RemotePopup.Action.NEVER
+                                            ) {
+                                                remotePopup = null
+                                            }
+                                        }
+                                    ) { Text(buttonLabel(opt.text)) }
+                                }
+                            }
                         }
                     }
                 )
@@ -507,5 +539,29 @@ fun AppNavigation(viewModel: MainViewModel) {
                 }
             }
         )
+    }
+}
+
+
+/** 执行远程弹窗某个选项的动作：none 只关弹窗；url 打开浏览器；never 关掉并记住这个 id */
+private fun performPopupOption(
+    context: android.content.Context,
+    popupId: String,
+    option: com.tub.code.md.utils.RemotePopup.PopupOption
+) {
+    when (option.action) {
+        com.tub.code.md.utils.RemotePopup.Action.URL -> {
+            if (option.url.isNotBlank()) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(option.url)))
+                } catch (e: Exception) {
+                    // 没有浏览器等情况静默忽略
+                }
+            }
+        }
+        com.tub.code.md.utils.RemotePopup.Action.NEVER -> {
+            com.tub.code.md.utils.RemotePopup.markDismissed(context, popupId)
+            android.widget.Toast.makeText(context, "已设置不再提醒", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 }

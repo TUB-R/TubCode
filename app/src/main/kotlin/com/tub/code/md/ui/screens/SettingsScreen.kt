@@ -36,11 +36,13 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,8 +53,6 @@ import com.tub.code.md.CustomPrompt
 import com.tub.code.md.utils.SourceMergeUtils
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.math.roundToInt
-import androidx.compose.ui.layout.positionInWindow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -105,7 +105,7 @@ fun SettingsScreen(
     var showSummaryDialog by remember { mutableStateOf(false) }
     var showPromptDialog by remember { mutableStateOf(false) }
     var showPromptPreviewDialog by remember { mutableStateOf(false) }
-    var previewPromptMode by remember { mutableStateOf("GENERAL") }
+    var previewPromptMode by remember { mutableStateOf("TUB_PY") }
     var showDefaultRulesDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var ruleToDelete by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -113,15 +113,83 @@ fun SettingsScreen(
     var showInvalidPromptPathDialog by remember { mutableStateOf(false) }
     var invalidPathValue by remember { mutableStateOf("") }
     var showFileTreePreviewDialog by remember { mutableStateOf(false) }
+    var showFormatHelpDialog by remember { mutableStateOf(false) }
+    if (showFormatHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showFormatHelpDialog = false },
+            title = { Text("输出格式怎么选？") },
+            text = {
+                Column {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)) { append("MARKDOWN") }
+                            append("（推荐首选）：AI 解析效果最好的格式，日常优先选它。")
+                        },
+                        fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)) { append("TXT") }
+                            append(" 纯文本：不带任何格式符号，兼容性最好。分享时找不到你想要的 AI 应用？说明对方只认纯文本——换成 TXT 再分享，它就能出现。")
+                        },
+                        fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)) { append("XML") }
+                            append("：用标签表达结构、无歧义，代码里的 # 、 - 等符号不会干扰 AI 解析；平时用 MARKDOWN 即可，AI 总把内容解析乱时再试它。")
+                        },
+                        fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFormatHelpDialog = false }) { Text("我知道了") }
+            }
+        )
+    }
+    var showModeHelpDialog by remember { mutableStateOf(false) }
+    if (showModeHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showModeHelpDialog = false },
+            title = { Text("输出模式怎么选？") },
+            text = {
+                Column {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)) { append("仅目录") }
+                            append("：只生成文件目录树，速度最快，不含任何代码内容。")
+                        },
+                        fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)) { append("项目配置") }
+                            append("：只提取平台核心配置文件，让 AI 了解项目结构和配置。")
+                        },
+                        fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)) { append("完整导出") }
+                            append("：目录树 + 全部纯文本代码，AI 上下文最全；文件多时体积大、速度慢。")
+                        },
+                        fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModeHelpDialog = false }) { Text("我知道了") }
+            }
+        )
+    }
     
     val scrollState = rememberScrollState()
 
-    // 思考强度滑块位置追踪：仅当其进入屏幕附近时才播放无限动画，避免设置页常驻耗电
-    var reasoningSliderY by remember { mutableStateOf(0) }
-    val config = LocalConfiguration.current
-    val density = LocalDensity.current
-    val screenHeightPx = with(density) { config.screenHeightDp.dp.toPx() }.toInt()
-    val isReasoningSliderVisible = reasoningSliderY > -200 && reasoningSliderY < screenHeightPx + 200
 
     var tempPath by remember { mutableStateOf(settings.outputPath) }
     LaunchedEffect(settings.outputPath) { tempPath = settings.outputPath }
@@ -136,8 +204,6 @@ fun SettingsScreen(
     )
 
     val promptModeColor = when (settings.promptMode) {
-        "GENERAL" -> Color(0xFF4CAF50)
-        "ADVANCED" -> Color(0xFFFFC107)
         "TUB_GD" -> Color(0xFFF44336)
         "TUB_APP" -> Color(0xFF9C27B0)
         "TUB_PY" -> Color(0xFF009688)
@@ -147,19 +213,15 @@ fun SettingsScreen(
     
     val promptModeText = when (settings.promptMode) {
         "NONE" -> "不注入（纯净模式）"
-        "GENERAL" -> "通用开发"
-        "ADVANCED" -> "进阶开发"
         "TUB_GD" -> "TUB_GD"
         "TUB_APP" -> "TUB_APP"
         "TUB_PY" -> "TUB_PY"
-        "CUSTOM" -> "自定义提示词"
+        "CUSTOM" -> settings.customPrompts.find { it.id == settings.selectedCustomPromptId }?.title ?: "自定义提示词（未选择）"
         else -> "未选择"
     }
 
     val previewModeTitle = when (previewPromptMode) {
         "NONE" -> "不注入"
-        "GENERAL" -> "通用开发"
-        "ADVANCED" -> "进阶开发"
         "TUB_GD" -> "TUB_GD"
         "TUB_APP" -> "TUB_APP"
         "TUB_PY" -> "TUB_PY"
@@ -749,14 +811,11 @@ fun SettingsScreen(
             PromptModeOption("NONE", "不注入", "完全不注入提示词，仅输出目录结构与代码内容。", MaterialTheme.colorScheme.onSurface)
         )
         val godotModes = listOf(
-            PromptModeOption("GENERAL", "通用开发", "基础开发规范：技术红线 + 开发指南 + 代码输出规范。", Color(0xFF4CAF50)),
-            PromptModeOption("ADVANCED", "进阶开发", "通用基础 + 改动前必问（缓存 / 重启 / 时序 / 多端一致性）。", Color(0xFFFFC107)),
-            PromptModeOption("TUB_GD", "TUB_GD", "Godot 专用：输出 Python 脚本，Tab 缩进，注解陷阱提醒。", Color(0xFFF44336))
+            PromptModeOption("TUB_GD", "TUB_GD", "Godot 项目：注入简短提示，AI 输出 Python 脚本修改项目。", Color(0xFFF44336)),
+            PromptModeOption("TUB_APP", "TUB_APP", "Android 项目：注入简短提示，AI 输出 Python 脚本修改项目。", Color(0xFF9C27B0)),
+            PromptModeOption("TUB_PY", "TUB_PY", "任意项目：注入简短提示，AI 输出 Python 脚本修改项目。", Color(0xFF009688))
         )
-        val otherModes = listOf(
-            PromptModeOption("TUB_APP", "TUB_APP", "Android 专用：输出 Python 脚本，4 空格缩进，Java / Kotlin 语法。", Color(0xFF9C27B0)),
-            PromptModeOption("TUB_PY", "TUB_PY", "任意项目通用：输出 Python 脚本，自动识别缩进，安全原子写入。", Color(0xFF009688))
-        )
+        val otherModes = emptyList<PromptModeOption>()
         AlertDialog(
             onDismissRequest = { showPromptDialog = false },
             title = { Text("选择 AI 提示词模式") },
@@ -791,6 +850,7 @@ fun SettingsScreen(
                                             .size(24.dp)
                                             .clickable {
                                                 previewPromptMode = option.id
+                                                previewCustomPromptId = null
                                                 showPromptPreviewDialog = true
                                             },
                                         contentAlignment = Alignment.Center
@@ -818,12 +878,12 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "Godot",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF44336),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
+                "默认提示词",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
                     godotModes.forEach { option ->
                         val isSelected = (settings.promptMode == option.id)
                         Row(
@@ -853,6 +913,7 @@ fun SettingsScreen(
                                             .size(24.dp)
                                             .clickable {
                                                 previewPromptMode = option.id
+                                                previewCustomPromptId = null
                                                 showPromptPreviewDialog = true
                                             },
                                         contentAlignment = Alignment.Center
@@ -875,17 +936,6 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "其他",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
                     otherModes.forEach { option ->
                         val isSelected = (settings.promptMode == option.id)
                         Row(
@@ -915,6 +965,7 @@ fun SettingsScreen(
                                             .size(24.dp)
                                             .clickable {
                                                 previewPromptMode = option.id
+                                                previewCustomPromptId = null
                                                 showPromptPreviewDialog = true
                                             },
                                         contentAlignment = Alignment.Center
@@ -1058,15 +1109,13 @@ fun SettingsScreen(
     }
 
     if (showPromptPreviewDialog) {
-        val previewText = remember(previewPromptMode, previewCustomPromptId, settings.customPrompts, settings.selectedCustomPromptId, settings.reasoningLevel, settings.planMode) {
+        val previewText = remember(previewPromptMode, previewCustomPromptId, settings.customPrompts, settings.selectedCustomPromptId) {
             if (previewCustomPromptId != null) {
                 val cp = settings.customPrompts.find { it.id == previewCustomPromptId }
                 SourceMergeUtils.buildPrompt(
                     "CUSTOM", "4.x", context,
                     customPromptContent = cp?.content ?: "",
                     customPromptTitle = cp?.title ?: "",
-                    reasoningLevel = settings.reasoningLevel,
-                    planMode = settings.planMode
                 )
             } else {
                 val selectedPrompt = settings.customPrompts.find { it.id == settings.selectedCustomPromptId }
@@ -1074,8 +1123,6 @@ fun SettingsScreen(
                     previewPromptMode, "4.x", context,
                     customPromptContent = selectedPrompt?.content ?: "",
                     customPromptTitle = selectedPrompt?.title ?: "",
-                    reasoningLevel = settings.reasoningLevel,
-                    planMode = settings.planMode
                 )
             }
         }
@@ -1168,7 +1215,21 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(24.dp))
 
-            SectionTitle("输出格式", Icons.Default.Description)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("输出格式", color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    "怎么选？",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier
+                        .clickable { showFormatHelpDialog = true }
+                        .padding(start = 2.dp)
+                )
+            }
             SegmentedControl(
                 options = listOf("TXT 纯文本", "MARKDOWN", "XML"),
                 selectedIndex = when(settings.format) { "TXT" -> 0; "MARKDOWN" -> 1; "XML" -> 2; else -> 1 },
@@ -1176,7 +1237,21 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(24.dp))
 
-            SectionTitle("输出模式", Icons.AutoMirrored.Filled.List)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("输出模式", color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    "怎么选？",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier
+                        .clickable { showModeHelpDialog = true }
+                        .padding(start = 2.dp)
+                )
+            }
             SegmentedControl(
                 options = listOf("仅目录", "项目配置", "完整导出"),
                 selectedIndex = when(settings.exportMode) { "DIR_ONLY" -> 0; "PROJECT_CONFIG" -> 1; "FULL_EXPORT" -> 2; else -> 0 },
@@ -1240,6 +1315,38 @@ fun SettingsScreen(
                     onCheckedChange = { onUpdateSettings { s -> s.copy(showGlobalFileSize = it) } }
                 )
             }
+if (settings.exportMode != "FULL_EXPORT") {
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(16.dp),
+
+                    verticalAlignment = Alignment.CenterVertically,
+
+                    horizontalArrangement = Arrangement.SpaceBetween
+
+                ) {
+
+                    Column(modifier = Modifier.weight(1f)) {
+
+                        Text("探索提示词", color = MaterialTheme.colorScheme.onBackground)
+
+                        Text("在文档末尾注入简短提示：AI 输出 Python 脚本自行获取相关文件（单次不超过 40000 字符），你运行后把输出复制回来。", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), fontSize = 12.sp, lineHeight = 17.sp)
+
+                    }
+
+                    Switch(
+
+                        checked = settings.explorePrompt,
+
+                        onCheckedChange = { onUpdateSettings { s -> s.copy(explorePrompt = it) } }
+
+                    )
+
+                }
+}
 
             if (settings.exportMode == "FULL_EXPORT") {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -1254,82 +1361,7 @@ fun SettingsScreen(
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha=0.3f))
                 }
 
-                if (settings.promptMode != "NONE") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("计划模式", color = MaterialTheme.colorScheme.onBackground)
-                            Text("开启后，AI 先给方案、等用户确认后才生成代码", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), fontSize = 12.sp)
-                        }
-                        Switch(
-                            checked = settings.planMode,
-                            onCheckedChange = { onUpdateSettings { s -> s.copy(planMode = it) } }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    SectionTitle("思考强度", Icons.Default.Psychology)
-                    LiquidReasoningSlider(
-                        selectedIndex = when(settings.reasoningLevel) { "NO" -> 0; "LOW" -> 1; "HIGH" -> 2; "MAX" -> 3; else -> 2 },
-                        onSelected = { onUpdateSettings { s -> s.copy(reasoningLevel = when(it) { 0 -> "NO"; 1 -> "LOW"; 2 -> "HIGH"; else -> "MAX" }) } },
-                        isVisible = isReasoningSliderVisible,
-                        modifier = Modifier.onGloballyPositioned { coords ->
-                            reasoningSliderY = coords.positionInWindow().y.toInt()
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = when(settings.reasoningLevel) {
-                            "NO" -> "不注入思考强度提示词，由 AI 自行决定思考深度。"
-                            "LOW" -> "快速给出回答，跳过方案权衡和边界推演，优先拿到可用结果。"
-                            "HIGH" -> "正常深度思考，聚焦主线逻辑与关键输入，必要处做校验和异常处理。"
-                            else -> "深度思考，对抗性推演，主动寻找潜在失败路径，覆盖已知边界和风险。"
-                        },
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-
-                if (settings.promptMode == "CUSTOM") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val selectedPrompt = settings.customPrompts.find { it.id == settings.selectedCustomPromptId }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Description,
-                                contentDescription = null,
-                                tint = Color(0xFF2196F3),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "当前提示词",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                )
-                                Text(
-                                    selectedPrompt?.title ?: "未选择",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selectedPrompt != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-                }
+    
 
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(
@@ -1581,7 +1613,7 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("v3.8.1", color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.5f), fontSize = 12.sp)
+                        Text("v3.9.4", color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.5f), fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(16.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha=0.1f))
                         Spacer(modifier = Modifier.height(16.dp))
@@ -1604,145 +1636,5 @@ fun SettingsScreen(
         }
     }
 }
-
-@Composable
-fun LiquidReasoningSlider(
-    selectedIndex: Int,
-    onSelected: (Int) -> Unit,
-    isVisible: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    // 动画进度用 remember 缓存：可见性变化时仅取消/恢复协程，不重建 Animatable，避免跳变或延迟
-    val animCache = remember { SliderAnimCache() }
-
-    val speedMillis = when (selectedIndex) {
-        0 -> 6000
-        1 -> 5000
-        2 -> 4000
-        else -> 2000
-    }
-    val gradientLength = 1200f
-
-    LaunchedEffect(isVisible, selectedIndex) {
-        if (!isVisible) return@LaunchedEffect
-        while (true) {
-            val current = animCache.shift.value
-            val remaining = (gradientLength - current).coerceAtLeast(1f)
-            val duration = (remaining / gradientLength * speedMillis).toInt().coerceAtLeast(50)
-            animCache.shift.animateTo(
-                targetValue = gradientLength,
-                animationSpec = tween(duration, easing = LinearEasing)
-            )
-            animCache.shift.snapTo(0f)
-        }
-    }
-
-    val shift = animCache.shift.value
-
-    val targetFraction = selectedIndex / 3f
-    val animatedFraction by animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)
-    )
-
-    val activeColors = when (selectedIndex) {
-        0 -> listOf(Color(0xFF9E9E9E), Color(0xFFBDBDBD), Color(0xFF9E9E9E), Color(0xFFBDBDBD), Color(0xFF9E9E9E))
-        1 -> listOf(Color(0xFF00E5FF), Color(0xFF00B0FF), Color(0xFF2979FF), Color(0xFF00B0FF), Color(0xFF00E5FF))
-        2 -> listOf(Color(0xFF2979FF), Color(0xFF651FFF), Color(0xFF7C4DFF), Color(0xFF651FFF), Color(0xFF2979FF))
-        else -> listOf(Color(0xFF00E5FF), Color(0xFF7C4DFF), Color(0xFFFF4081), Color(0xFF7C4DFF), Color(0xFF00E5FF))
-    }
-
-    val brush = Brush.linearGradient(
-        colors = activeColors,
-        start = Offset(shift, 0f),
-        end = Offset(shift + gradientLength, 0f),
-        tileMode = TileMode.Repeated
-    )
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(18.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedFraction)
-                        .fillMaxHeight()
-                        .background(
-                            brush = brush,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                )
-            }
-
-            Slider(
-                value = selectedIndex.toFloat(),
-                onValueChange = {
-                    val newIndex = it.roundToInt().coerceIn(0, 3)
-                    if (newIndex != selectedIndex) onSelected(newIndex)
-                },
-                valueRange = 0f..3f,
-                steps = 2,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.Transparent,
-                    inactiveTrackColor = Color.Transparent,
-                    activeTickColor = Color.Transparent,
-                    inactiveTickColor = Color.Transparent
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 10.dp, end = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "NO",
-                fontSize = 12.sp,
-                fontWeight = if (selectedIndex == 0) FontWeight.Bold else FontWeight.Normal,
-                color = if (selectedIndex == 0) Color(0xFF9E9E9E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-            )
-            Text(
-                text = "LOW",
-                fontSize = 12.sp,
-                fontWeight = if (selectedIndex == 1) FontWeight.Bold else FontWeight.Normal,
-                color = if (selectedIndex == 1) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-            )
-            Text(
-                text = "HIGH",
-                fontSize = 12.sp,
-                fontWeight = if (selectedIndex == 2) FontWeight.Bold else FontWeight.Normal,
-                color = if (selectedIndex == 2) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-            )
-            Text(
-                text = "MAX",
-                fontSize = 12.sp,
-                fontWeight = if (selectedIndex == 3) FontWeight.Bold else FontWeight.Normal,
-                color = if (selectedIndex == 3) Color(0xFFFF4081) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-            )
-        }
-    }
-}
-
-/**
- * 液体动画的持久化缓存。
- * 可见性变化 / 重组时保留 shift 值，避免动画从头跳变或出现渲染延迟。
- */
-private class SliderAnimCache {
-    val shift = androidx.compose.animation.core.Animatable(0f)
-}
-
 
 private data class PromptModeOption(val id: String, val title: String, val desc: String, val color: Color)

@@ -6,3 +6,8 @@ local.properties
 *.zip
 *.iml
 .DS_Store
+app/keystore/
+app/keystore.properties
+*.jks
+*.keystore
+popup.json说明.md

@@ -34,22 +34,21 @@ data class AppSettings(
     val outputPath: String = "/storage/emulated/0/Documents/",
     val format: String = "MARKDOWN",
     val exportMode: String = "DIR_ONLY",
-    val promptMode: String = "GENERAL",
-    val reasoningLevel: String = "HIGH",
+    val promptMode: String = "TUB_PY",
     val customPromptPath: String = "",
     val softExcludeRules: Set<String> = emptySet(),
     val hardExcludeRules: Set<String> = emptySet(),
     val maxFileSizeKb: Int = 100,
     val maxHistoryCount: Int = 10,
     val showGlobalFileSize: Boolean = true,
-    val planMode: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val customPrompts: List<CustomPrompt> = emptyList(),
     val selectedCustomPromptId: String = "",
     val androidAppMode: Boolean = false,
     val preferredMode: String = "GENERAL",
     val configPlatform: String = "GODOT",
-    val fileTreePreviewMode: String = "ON"
+    val fileTreePreviewMode: String = "ON",
+    val explorePrompt: Boolean = true
 )
 
 
@@ -162,22 +161,23 @@ class MainViewModel : ViewModel() {
             outputPath = finalPath,
             format = prefs.getString("format", "MARKDOWN") ?: "MARKDOWN",
             exportMode = savedMode,
-            promptMode = prefs.getString("promptMode", "GENERAL") ?: "GENERAL",
-            reasoningLevel = prefs.getString("reasoningLevel", "HIGH") ?: "HIGH",
+            promptMode = (prefs.getString("promptMode", "TUB_PY") ?: "TUB_PY").let { m ->
+                if (m == "GENERAL" || m == "ADVANCED") "TUB_PY" else m
+            },
             customPromptPath = prefs.getString("customPromptPath", "") ?: "",
             softExcludeRules = softRules,
             hardExcludeRules = hardRules,
             maxFileSizeKb = prefs.getInt("maxFileSizeKb", 100),
             maxHistoryCount = prefs.getInt("maxHistoryCount", 10),
             showGlobalFileSize = prefs.getBoolean("showGlobalFileSize", true),
-            planMode = prefs.getBoolean("planMode", false),
             onboardingCompleted = prefs.getBoolean("onboardingCompleted", false),
             customPrompts = deserializeCustomPrompts(prefs.getString("customPrompts", "") ?: ""),
             selectedCustomPromptId = prefs.getString("selectedCustomPromptId", "") ?: "",
             androidAppMode = prefs.getBoolean("androidAppMode", false),
             preferredMode = prefs.getString("preferredMode", "GENERAL") ?: "GENERAL",
             configPlatform = prefs.getString("configPlatform", "GODOT") ?: "GODOT",
-            fileTreePreviewMode = prefs.getString("fileTreePreviewMode", "ON") ?: "ON"
+            fileTreePreviewMode = prefs.getString("fileTreePreviewMode", "ON") ?: "ON",
+            explorePrompt = prefs.getBoolean("explorePrompt", true)
         )
         loadHistory()
     }
@@ -198,14 +198,12 @@ class MainViewModel : ViewModel() {
                 putString("format", newSettings.format)
                 putString("exportMode", newSettings.exportMode)
                 putString("promptMode", newSettings.promptMode)
-                putString("reasoningLevel", newSettings.reasoningLevel)
                 putString("customPromptPath", newSettings.customPromptPath)
                 putString("softExcludeRules", newSettings.softExcludeRules.joinToString(","))
                 putString("hardExcludeRules", newSettings.hardExcludeRules.joinToString(","))
                 putInt("maxFileSizeKb", newSettings.maxFileSizeKb)
                 putInt("maxHistoryCount", newSettings.maxHistoryCount)
                 putBoolean("showGlobalFileSize", newSettings.showGlobalFileSize)
-                putBoolean("planMode", newSettings.planMode)
                 putBoolean("onboardingCompleted", newSettings.onboardingCompleted)
                 putString("customPrompts", serializeCustomPrompts(newSettings.customPrompts))
                 putString("selectedCustomPromptId", newSettings.selectedCustomPromptId)
@@ -213,6 +211,7 @@ class MainViewModel : ViewModel() {
                 putString("preferredMode", newSettings.preferredMode)
                 putString("configPlatform", newSettings.configPlatform)
                 putString("fileTreePreviewMode", newSettings.fileTreePreviewMode)
+                putBoolean("explorePrompt", newSettings.explorePrompt)
                 apply()
             }
         }
@@ -340,11 +339,11 @@ class MainViewModel : ViewModel() {
         val selectedPrompt = cfg.customPrompts.find { it.id == cfg.selectedCustomPromptId }
         setProgress("正在合并文件", "使用已完成扫描的结果直接合并...")
         val scanResult = SourceMergeUtils.mergePreparedScan(
-            context, preparedRoot, cfg.format, cfg.exportMode, pending.promptMode, cfg.reasoningLevel,
+            context, preparedRoot, cfg.format, cfg.exportMode, pending.promptMode,
             cfg.softExcludeRules, cfg.hardExcludeRules, cfg.maxFileSizeKb, cfg.showGlobalFileSize,
             customPromptContent = selectedPrompt?.content ?: "",
             customPromptTitle = selectedPrompt?.title ?: "",
-            planMode = cfg.planMode,
+            explorePrompt = cfg.explorePrompt,
             forceIncludeBinary = forceIncludeBinary,
             configPlatform = cfg.configPlatform,
             temporarySoftExcludes = pendingTempSoft,
@@ -457,12 +456,12 @@ class MainViewModel : ViewModel() {
                 val effectivePromptMode = if (ignorePrompt) "NONE" else cfg.promptMode
                 val selectedPrompt = cfg.customPrompts.find { it.id == cfg.selectedCustomPromptId }
                 val scanResult = SourceMergeUtils.scanDirectory(
-                    context, uri, cfg.format, cfg.exportMode, effectivePromptMode, cfg.reasoningLevel,
+                    context, uri, cfg.format, cfg.exportMode, effectivePromptMode,
                     cfg.softExcludeRules, cfg.hardExcludeRules, cfg.maxFileSizeKb,
                     cfg.showGlobalFileSize,
                     customPromptContent = selectedPrompt?.content ?: "",
                     customPromptTitle = selectedPrompt?.title ?: "",
-                    planMode = cfg.planMode,
+                    explorePrompt = cfg.explorePrompt,
                     configPlatform = cfg.configPlatform,
                     temporarySoftExcludes = tempSoft,
                     temporaryHardExcludes = tempHard,
@@ -484,9 +483,7 @@ class MainViewModel : ViewModel() {
                 val rootDoc = DocumentFile.fromTreeUri(context, uri)
                 val folderName = rootDoc?.name ?: "Project"
 
-                val isGodot = effectivePromptMode == "GENERAL" ||
-                              effectivePromptMode == "ADVANCED" ||
-                              effectivePromptMode == "TUB_GD"
+                val isGodot = effectivePromptMode == "TUB_GD"
                 val finalVersion = if (isGodot) scanResult.godotVersion else ""
 
                 if (scanResult.binaryFiles.isNotEmpty()) {
@@ -771,14 +768,12 @@ class MainViewModel : ViewModel() {
                     put("format", s.format)
                     put("exportMode", s.exportMode)
                     put("promptMode", s.promptMode)
-                    put("reasoningLevel", s.reasoningLevel)
                     put("customPromptPath", s.customPromptPath)
                     put("softExcludeRules", JSONArray(s.softExcludeRules.toList()))
                     put("hardExcludeRules", JSONArray(s.hardExcludeRules.toList()))
                     put("maxFileSizeKb", s.maxFileSizeKb)
                     put("maxHistoryCount", s.maxHistoryCount)
                     put("showGlobalFileSize", s.showGlobalFileSize)
-                    put("planMode", s.planMode)
                     put("onboardingCompleted", s.onboardingCompleted)
                     put("customPrompts", JSONArray().apply {
                         s.customPrompts.forEach { cp ->
@@ -794,6 +789,7 @@ class MainViewModel : ViewModel() {
                     put("preferredMode", s.preferredMode)
                     put("configPlatform", s.configPlatform)
                     put("fileTreePreviewMode", s.fileTreePreviewMode)
+                put("explorePrompt", s.explorePrompt)
                 }
                 val historyJson = JSONArray()
                 historyList.value.forEach { item ->
@@ -902,13 +898,14 @@ class MainViewModel : ViewModel() {
 
                 val sJson = root.optJSONObject("settings")
                 if (sJson != null) {
-                    settingsTotalCount = 20
+                    settingsTotalCount = 19
                     val knownSettingsKeys = setOf(
                         "themeMode", "outputPath", "format", "exportMode", "promptMode",
-                        "reasoningLevel", "customPromptPath", "softExcludeRules", "hardExcludeRules",
-                        "maxFileSizeKb", "maxHistoryCount", "showGlobalFileSize", "planMode",
+                        "customPromptPath", "softExcludeRules", "hardExcludeRules",
+                        "maxFileSizeKb", "maxHistoryCount", "showGlobalFileSize",
                         "onboardingCompleted", "customPrompts", "selectedCustomPromptId",
-                        "androidAppMode", "preferredMode", "configPlatform", "fileTreePreviewMode"
+                        "androidAppMode", "preferredMode", "configPlatform", "fileTreePreviewMode",
+            "explorePrompt"
                     )
                     val unknownSettings = sJson.keys().asSequence().filter { it !in knownSettingsKeys }.toList()
                     if (unknownSettings.isNotEmpty()) {
@@ -921,21 +918,20 @@ class MainViewModel : ViewModel() {
                             "format" to "字符串",
                             "exportMode" to "字符串",
                             "promptMode" to "字符串",
-                            "reasoningLevel" to "字符串",
                             "customPromptPath" to "字符串",
                             "softExcludeRules" to "数组",
                             "hardExcludeRules" to "数组",
                             "maxFileSizeKb" to "数字",
                             "maxHistoryCount" to "数字",
                             "showGlobalFileSize" to "布尔",
-                            "planMode" to "布尔",
                             "onboardingCompleted" to "布尔",
                             "customPrompts" to "数组",
                             "selectedCustomPromptId" to "字符串",
                             "androidAppMode" to "布尔",
                             "preferredMode" to "字符串",
                             "configPlatform" to "字符串",
-                            "fileTreePreviewMode" to "字符串"
+                            "fileTreePreviewMode" to "字符串",
+            "explorePrompt" to "布尔"
                         )
                         val typeErrors = mutableListOf<String>()
                         for ((key, typeName) in expectedTypes) {
@@ -943,7 +939,7 @@ class MainViewModel : ViewModel() {
                             val v = sJson.opt(key)
                             val ok = when (key) {
                                 "themeMode", "maxFileSizeKb", "maxHistoryCount" -> v is Number
-                                "showGlobalFileSize", "planMode", "onboardingCompleted", "androidAppMode" -> v is Boolean
+                                "showGlobalFileSize", "onboardingCompleted", "androidAppMode" -> v is Boolean
                                 "softExcludeRules", "hardExcludeRules", "customPrompts" -> v is JSONArray
                                 else -> v is String
                             }
@@ -983,25 +979,25 @@ class MainViewModel : ViewModel() {
                             outputPath = sJson.optString("outputPath", cur.outputPath),
                             format = sJson.optString("format", cur.format),
                             exportMode = sJson.optString("exportMode", cur.exportMode),
-                            promptMode = when (sJson.optString("promptMode", cur.promptMode)) {
-                                "TUB_STYLE" -> "TUB_GD"
-                                "APP_TUB" -> "TUB_APP"
-                                else -> sJson.optString("promptMode", cur.promptMode)
-                            },
-                            reasoningLevel = sJson.optString("reasoningLevel", cur.reasoningLevel),
+                            promptMode = when (val pm = sJson.optString("promptMode", cur.promptMode)) {
+                    "TUB_STYLE" -> "TUB_GD"
+                    "APP_TUB" -> "TUB_APP"
+                    "GENERAL", "ADVANCED" -> "TUB_PY"
+                    else -> pm
+                },
                             customPromptPath = sJson.optString("customPromptPath", cur.customPromptPath),
                             softExcludeRules = parseSet("softExcludeRules", cur.softExcludeRules),
                             hardExcludeRules = parseSet("hardExcludeRules", cur.hardExcludeRules),
                             maxFileSizeKb = sJson.optInt("maxFileSizeKb", cur.maxFileSizeKb),
                             maxHistoryCount = sJson.optInt("maxHistoryCount", cur.maxHistoryCount),
                             showGlobalFileSize = sJson.optBoolean("showGlobalFileSize", cur.showGlobalFileSize),
-                            planMode = sJson.optBoolean("planMode", cur.planMode),
                             customPrompts = importedPrompts,
                             selectedCustomPromptId = importedSelectedId,
                             androidAppMode = sJson.optBoolean("androidAppMode", cur.androidAppMode),
                             preferredMode = sJson.optString("preferredMode", cur.preferredMode),
                             configPlatform = sJson.optString("configPlatform", cur.configPlatform),
-                            fileTreePreviewMode = sJson.optString("fileTreePreviewMode", cur.fileTreePreviewMode)
+                            fileTreePreviewMode = sJson.optString("fileTreePreviewMode", cur.fileTreePreviewMode),
+                explorePrompt = sJson.optBoolean("explorePrompt", cur.explorePrompt)
                         )
                         if (deferApply) {
                             settings.value = newSettings.let { s ->
@@ -1018,7 +1014,7 @@ class MainViewModel : ViewModel() {
 
                         val keyFields = listOf(
                             "themeMode", "outputPath", "format", "exportMode",
-                            "promptMode", "reasoningLevel", "softExcludeRules", "hardExcludeRules"
+                            "promptMode", "softExcludeRules", "hardExcludeRules"
                         )
                         val missing = keyFields.filter { !sJson.has(it) }
                         if (missing.isNotEmpty()) {
@@ -1207,12 +1203,12 @@ class MainViewModel : ViewModel() {
                     "tree" -> {
                         val uri = pending.sourceUri ?: return@launch
                         SourceMergeUtils.scanDirectory(
-                            context, uri, cfg.format, cfg.exportMode, pending.promptMode, cfg.reasoningLevel,
+                            context, uri, cfg.format, cfg.exportMode, pending.promptMode,
                             cfg.softExcludeRules, cfg.hardExcludeRules, cfg.maxFileSizeKb,
                             cfg.showGlobalFileSize,
                             customPromptContent = selectedPrompt?.content ?: "",
                             customPromptTitle = selectedPrompt?.title ?: "",
-                            planMode = cfg.planMode,
+                            explorePrompt = cfg.explorePrompt,
                             configPlatform = cfg.configPlatform
                         )
                     }
@@ -1340,12 +1336,12 @@ class MainViewModel : ViewModel() {
                     "tree" -> {
                         val uri = pending.sourceUri ?: return@launch
                         SourceMergeUtils.scanDirectory(
-                            context, uri, cfg.format, cfg.exportMode, pending.promptMode, cfg.reasoningLevel,
+                            context, uri, cfg.format, cfg.exportMode, pending.promptMode,
                             cfg.softExcludeRules, cfg.hardExcludeRules, cfg.maxFileSizeKb,
                             cfg.showGlobalFileSize,
                             customPromptContent = selectedPrompt?.content ?: "",
                             customPromptTitle = selectedPrompt?.title ?: "",
-                            planMode = cfg.planMode,
+                            explorePrompt = cfg.explorePrompt,
                             forceIncludeBinary = true
                         )
                     }
@@ -1457,14 +1453,20 @@ class MainViewModel : ViewModel() {
 
     fun addCustomPrompt(title: String, content: String) {
         val id = "cp_" + System.currentTimeMillis() + "_" + (100..999).random()
-        val newPrompt = CustomPrompt(
-            id = id,
-            title = title.ifBlank { "未命名提示词" },
-            content = content
-        )
         updateSettings {
+            val usedTitles = it.customPrompts.map { p -> p.title }.toSet()
+            val finalTitle = if (title.isBlank()) {
+                var n = 1
+                var t = "未命名"
+                while (t in usedTitles) { n++; t = "未命名 ($n)" }
+                t
+            } else title
             it.copy(
-                customPrompts = it.customPrompts + newPrompt,
+                customPrompts = it.customPrompts + CustomPrompt(
+                    id = id,
+                    title = finalTitle,
+                    content = content
+                ),
                 selectedCustomPromptId = id,
                 promptMode = "CUSTOM"
             )
@@ -1478,7 +1480,7 @@ class MainViewModel : ViewModel() {
             it.copy(
                 customPrompts = newList,
                 selectedCustomPromptId = if (wasSelected) "" else it.selectedCustomPromptId,
-                promptMode = if (wasSelected && it.promptMode == "CUSTOM") "GENERAL" else it.promptMode
+                promptMode = if (wasSelected && it.promptMode == "CUSTOM") "TUB_PY" else it.promptMode
             )
         }
     }

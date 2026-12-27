@@ -10,11 +10,11 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.tub.code.md'
+        applicationId 'com.tub.code.md394'
         minSdk 28
         targetSdk 34
-        versionCode 3801
-        versionName '3.8.1'
+        versionCode 3904
+        versionName '3.9.4'
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
@@ -53,3 +53,33 @@ dependencies {
     implementation libs.androidx.material.icons.extended
     debugImplementation libs.androidx.ui.tooling
 }
+
+// ACS_SIGNING_CONFIG_START
+def keystorePropertiesFile = file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+android {
+    signingConfigs {
+        release {
+            def sf = keystoreProperties['storeFile']
+            def sp = keystoreProperties['storePassword']
+            def ka = keystoreProperties['keyAlias']
+            def kp = keystoreProperties['keyPassword']
+            if (sf) storeFile file(sf)
+            if (sp) storePassword sp
+            if (ka) keyAlias ka
+            if (kp) keyPassword kp
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+        }
+    }
+}
+// ACS_SIGNING_CONFIG_END
