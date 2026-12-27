@@ -838,7 +838,7 @@ fun SettingsScreen(
             title = { Text("添加自定义过滤规则") },
             text = {
                 Column {
-                    Text("语法提示：\n• 文件夹请以 / 结尾，如 场景/ 或 .godot/\n• 支持中文及常规符号，不能包含空格或特殊字符\n• 支持换行批量输入，每行一条规则", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    Text("语法提示：\n• 文件夹请以 / 结尾，如 场景/ 或 .godot/\n• 支持中文及常规符号，不能包含空格或特殊字符\n• 支持批量输入，换行或英文逗号 , 分隔均可", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = extInput, 
@@ -871,7 +871,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val lines = extInput.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    val lines = extInput.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
                     if (lines.isEmpty()) {
                         showAddRuleDialog = false
                         return@TextButton

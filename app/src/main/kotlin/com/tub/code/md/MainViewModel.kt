@@ -743,26 +743,28 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    fun clearHistory(onResult: (String) -> Unit) {
-        val currentHistory = historyList.value
-        var deletedInternalCount = 0
+    private fun isInternalHistoryItem(item: ExportResult): Boolean {
+        return item.filePath.contains("Android/data") || item.filePath == "APP_INTERNAL_STORAGE"
+    }
 
-        currentHistory.forEach { item ->
-            val isInternal = item.filePath.contains("Android/data") || item.filePath == "APP_INTERNAL_STORAGE"
-
-            if (isInternal) {
-                try {
-                    val file = File(item.filePath, item.fileName)
-                    if (file.exists()) {
-                        file.delete()
-                    }
-                    deletedInternalCount++
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+    private fun deleteInternalHistoryFiles(items: List<ExportResult>, keep: Set<Pair<String, String>> = emptySet()): Int {
+        var deleted = 0
+        items.forEach { item ->
+            if (!isInternalHistoryItem(item)) return@forEach
+            if ((item.filePath to item.fileName) in keep) return@forEach
+            try {
+                val file = File(item.filePath, item.fileName)
+                if (file.exists()) file.delete()
+                deleted++
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
         }
+        return deleted
+    }
 
+    fun clearHistory(onResult: (String) -> Unit) {
+        val deletedInternalCount = deleteInternalHistoryFiles(historyList.value)
         historyList.value = emptyList()
         if (historyFile.exists()) historyFile.delete()
 
@@ -790,7 +792,6 @@ class MainViewModel : ViewModel() {
                     put("maxFileSizeKb", s.maxFileSizeKb)
                     put("maxHistoryCount", s.maxHistoryCount)
                     put("showGlobalFileSize", s.showGlobalFileSize)
-                    put("onboardingCompleted", s.onboardingCompleted)
                     put("customPrompts", JSONArray().apply {
                         s.customPrompts.forEach { cp ->
                             put(JSONObject().apply {
@@ -915,14 +916,16 @@ class MainViewModel : ViewModel() {
 
                 val sJson = root.optJSONObject("settings")
                 if (sJson != null) {
-                    settingsTotalCount = 19
+                    settingsTotalCount = 18
                     // reasoningLevel / planMode 是 v3.8.1 旧配置里的字段，当前版本已移除，识别为旧字段而不是“未知属性”
                     val deprecatedSettingsKeys = setOf("reasoningLevel", "planMode")
+                    // onboardingCompleted 既不导出也不导入；旧配置里带了就静默忽略，不弹未知属性提示
+                    val ignoredLegacySettingsKeys = setOf("onboardingCompleted")
                     val knownSettingsKeys = setOf(
                         "themeMode", "outputPath", "format", "exportMode", "promptMode",
                         "customPromptPath", "softExcludeRules", "hardExcludeRules",
                         "maxFileSizeKb", "maxHistoryCount", "showGlobalFileSize",
-                        "onboardingCompleted", "customPrompts", "selectedCustomPromptId",
+                        "customPrompts", "selectedCustomPromptId",
                         "androidAppMode", "preferredMode", "configPlatform", "fileTreePreviewMode",
                         "explorePrompt"
                     ) + deprecatedSettingsKeys
@@ -930,7 +933,7 @@ class MainViewModel : ViewModel() {
                     if (deprecatedPresent.isNotEmpty()) {
                         warningItems.add("已忽略旧版本字段：${deprecatedPresent.joinToString(", ")}（这些设置在当前版本已移除）")
                     }
-                    val unknownSettings = sJson.keys().asSequence().filter { it !in knownSettingsKeys }.toList()
+                    val unknownSettings = sJson.keys().asSequence().filter { it !in knownSettingsKeys && it !in ignoredLegacySettingsKeys }.toList()
                     if (unknownSettings.isNotEmpty()) {
                         warningItems.add("设置中发现 ${unknownSettings.size} 个未知属性（${unknownSettings.joinToString(", ")}），可能是新版本配置，当前版本不受影响")
                     }
@@ -947,7 +950,6 @@ class MainViewModel : ViewModel() {
                             "maxFileSizeKb" to "数字",
                             "maxHistoryCount" to "数字",
                             "showGlobalFileSize" to "布尔",
-                            "onboardingCompleted" to "布尔",
                             "customPrompts" to "数组",
                             "selectedCustomPromptId" to "字符串",
                             "androidAppMode" to "布尔",
@@ -962,7 +964,7 @@ class MainViewModel : ViewModel() {
                             val v = sJson.opt(key)
                             val ok = when (key) {
                                 "themeMode", "maxFileSizeKb", "maxHistoryCount" -> v is Number
-                                "showGlobalFileSize", "onboardingCompleted", "androidAppMode", "explorePrompt" -> v is Boolean
+                                "showGlobalFileSize", "androidAppMode", "explorePrompt" -> v is Boolean
                                 "softExcludeRules", "hardExcludeRules", "customPrompts" -> v is JSONArray
                                 else -> v is String
                             }
@@ -976,16 +978,22 @@ class MainViewModel : ViewModel() {
                         fun parseSet(key: String, fallback: Set<String>): Set<String> {
                             val arr = sJson.optJSONArray(key) ?: return fallback
                             val set = mutableSetOf<String>()
-                            for (i in 0 until arr.length()) set.add(arr.getString(i))
+                            for (i in 0 until arr.length()) {
+                                arr.optString(i, "").split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }.forEach { set.add(it) }
+                            }
                             return set
                         }
+                        val cur = settings.value
                         val promptsArr = sJson.optJSONArray("customPrompts")
-                        customPromptsTotalCount = promptsArr?.length() ?: 0
+                        val hasPromptsArray = sJson.has("customPrompts") && promptsArr != null
+                        customPromptsTotalCount = if (hasPromptsArray) promptsArr!!.length() else 0
+                        // 配置里没有 customPrompts（或类型不对）：沿用当前自定义提示词；明确给了数组（包括 []）才替换
                         val importedPrompts = mutableListOf<CustomPrompt>()
-                        if (promptsArr != null) {
-                            for (pi in 0 until promptsArr.length()) {
+                        if (hasPromptsArray) {
+                            val arr = promptsArr!!
+                            for (pi in 0 until arr.length()) {
                                 try {
-                                    val po = promptsArr.getJSONObject(pi)
+                                    val po = arr.getJSONObject(pi)
                                     importedPrompts.add(CustomPrompt(
                                         id = po.optString("id", "").ifBlank { "cp_imported_$pi" },
                                         title = po.optString("title", "未命名提示词"),
@@ -994,20 +1002,33 @@ class MainViewModel : ViewModel() {
                                     customPromptsSuccessCount++
                                 } catch (_: Exception) {}
                             }
+                        } else {
+                            importedPrompts.addAll(cur.customPrompts)
                         }
-                        val importedSelectedId = sJson.optString("selectedCustomPromptId", "")
-                        val cur = settings.value
+                        val rawSelectedId = sJson.optString(
+                            "selectedCustomPromptId",
+                            if (hasPromptsArray) "" else cur.selectedCustomPromptId
+                        )
+                        val importedSelectedId = if (rawSelectedId.isNotBlank() && importedPrompts.any { it.id == rawSelectedId }) rawSelectedId else ""
+                        if (rawSelectedId.isNotBlank() && importedSelectedId.isEmpty()) {
+                            warningItems.add("配置中选中的自定义提示词不存在，已清除选中状态")
+                        }
 
                         // 提示词模式兼容：旧版 TUB_STYLE → TUB_GD；已停用的 APP_TUB/TUB_APP/GENERAL/ADVANCED → TUB_PY
                         val rawPromptMode = sJson.optString("promptMode", cur.promptMode)
-                        val mappedPromptMode = when (rawPromptMode) {
+                        val mappedPromptModeBase = when (rawPromptMode) {
                             "TUB_STYLE" -> "TUB_GD"
                             "APP_TUB", "TUB_APP", "GENERAL", "ADVANCED" -> "TUB_PY"
                             else -> rawPromptMode
                         }
-                        if (mappedPromptMode != rawPromptMode) {
-                            warningItems.add("提示词模式已自动兼容：$rawPromptMode → $mappedPromptMode")
+                        if (mappedPromptModeBase != rawPromptMode) {
+                            warningItems.add("提示词模式已自动兼容：$rawPromptMode → $mappedPromptModeBase")
                         }
+                        // 没有当前选中的自定义提示词：清掉选中 ID，CUSTOM 模式回退到 TUB_PY
+                        val mappedPromptMode = if (mappedPromptModeBase == "CUSTOM" && importedSelectedId.isEmpty()) {
+                            warningItems.add("没有可用的自定义提示词，已自动切换为 TUB_PY")
+                            "TUB_PY"
+                        } else mappedPromptModeBase
 
                         // 排除规则兼容：config version < 2 的旧备份里只有用户规则，内置默认规则以前靠代码隐式生效，
                         // 导入时自动补齐内置默认软/硬排除，保证旧备份行为和当时一致；新备份（version 2）原样还原（包含用户删除内置规则后的状态）。
@@ -1059,6 +1080,8 @@ class MainViewModel : ViewModel() {
                         successItems.add("设置（已同步 $settingsSuccessCount/${expectedTypes.size} 项）")
                         if (customPromptsSuccessCount > 0) {
                             successItems.add("自定义提示词（$customPromptsSuccessCount 个）")
+                        } else if (hasPromptsArray && importedPrompts.isEmpty()) {
+                            successItems.add("自定义提示词（已清空）")
                         }
 
                         // 缺失字段：不阻塞导入，分别提示核心字段与可选字段，均已沿用当前设置
@@ -1082,7 +1105,7 @@ class MainViewModel : ViewModel() {
                 }
 
                 val historyJson = root.optJSONArray("history")
-                if (historyJson != null && historyJson.length() > 0) {
+                if (root.has("history") && historyJson != null) {
                     historyTotalCount = historyJson.length()
                     try {
                         val list = mutableListOf<ExportResult>()
@@ -1109,14 +1132,31 @@ class MainViewModel : ViewModel() {
                                 failedCount++
                             }
                         }
+                        // 按配置替换历史：不在新历史里的旧内部原文件同步清理（配置给 [] 就是清空历史）
+                        val newKeys = list.map { it.filePath to it.fileName }.toSet()
+                        deleteInternalHistoryFiles(historyList.value, keep = newKeys)
                         historyList.value = list
-                        if (!deferApply) saveHistoryToDisk(list)
+                        if (!deferApply) {
+                            if (list.isEmpty()) {
+                                if (historyFile.exists()) historyFile.delete()
+                            } else {
+                                saveHistoryToDisk(list)
+                            }
+                        }
                         historySuccessCount = list.size
-                        if (list.isNotEmpty()) successItems.add("历史记录 (${list.size} 条)")
+                        if (list.isEmpty()) {
+                            successItems.add("历史记录（已清空）")
+                        } else {
+                            successItems.add("历史记录 (${list.size} 条)")
+                        }
                         if (failedCount > 0) failedItems.add("${failedCount} 条历史记录解析失败（已跳过）")
                     } catch (e: Exception) {
                         failedItems.add("历史记录解析失败: ${e.message}")
                     }
+                } else if (!root.has("history")) {
+                    warningItems.add("配置未包含历史记录，已保留当前历史")
+                } else {
+                    warningItems.add("配置中的历史记录格式不正确，已保留当前历史")
                 }
 
                 val result = ImportResult(
@@ -1461,7 +1501,11 @@ class MainViewModel : ViewModel() {
                 )
             }
         }
-        saveHistoryToDisk(historyList.value)
+        if (historyList.value.isEmpty()) {
+            if (historyFile.exists()) historyFile.delete()
+        } else {
+            saveHistoryToDisk(historyList.value)
+        }
         isImportDeferred = false
         preImportSettings = null
         preImportHistory = null
