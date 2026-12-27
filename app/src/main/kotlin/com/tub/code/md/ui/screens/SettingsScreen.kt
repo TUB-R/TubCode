@@ -1590,6 +1590,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                                     ruleToDelete = Pair(ext, false); showDeleteConfirmDialog = true
                                 }
                             }
+                            Text("&&", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 2.dp))
                         }
                         customSoftRules.forEach { ext ->
                             ExcludeRuleChip(label = ext, isHard = false) {
@@ -1620,6 +1621,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                                     ruleToDelete = Pair(ext, true); showDeleteConfirmDialog = true
                                 }
                             }
+                            Text("&&", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 2.dp))
                         }
                         customHardRules.forEach { ext ->
                             ExcludeRuleChip(label = ext, isHard = true) {

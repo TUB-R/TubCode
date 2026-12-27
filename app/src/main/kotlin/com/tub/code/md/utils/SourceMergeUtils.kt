@@ -10,7 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 object SourceMergeUtils {
-    val DEFAULT_HARD_DIRS = setOf(".git", ".svn", ".idea", ".vscode", ".vs", ".gradle", "node_modules", "__pycache__", "build", "dist", ".godot", ".import")
+    val DEFAULT_HARD_DIRS = setOf(".git", ".svn", ".idea", ".vscode", ".vs", ".gradle", "node_modules", "__pycache__", "build", "dist", ".godot", ".import", ".kotlin", "drawable-v24", "layout", "mipmap-anydpi-v26")
     val DEFAULT_SOFT_EXTS = setOf(
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".psd", ".tga", ".exr", ".hdr", ".dds", ".ktx", ".basis", 
         ".glb", ".fbx", ".blend", 

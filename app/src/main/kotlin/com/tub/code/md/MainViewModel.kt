@@ -147,15 +147,23 @@ class MainViewModel : ViewModel() {
         val hardStr = prefs.getString("hardExcludeRules", "") ?: ""
         var hardRules = if (hardStr.isBlank()) emptySet() else hardStr.split(",").toSet()
 
-        // 首次迁移：把内置默认排除规则（DEFAULT_SOFT_EXTS / DEFAULT_HARD_DIRS）作为普通规则放进用户规则集合，
+        // 迁移：把内置默认排除规则（DEFAULT_SOFT_EXTS / DEFAULT_HARD_DIRS）作为普通规则放进用户规则集合，
         // 之后和用户自己添加的规则完全一样，可删除、删除后不再生效；默认表仅用于设置页分组折叠显示。
-        if (!prefs.getBoolean("defaultExcludeRulesSeeded", false)) {
-            softRules = softRules + SourceMergeUtils.DEFAULT_SOFT_EXTS
-            hardRules = hardRules + SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }
+        // version 0 = 老版本未迁移；1 = 0b5cf47 已迁移旧默认表；2 = 追加 Android 内置目录（.kotlin / drawable-v24 / layout / mipmap-anydpi-v26）
+        val seededLegacy = prefs.getBoolean("defaultExcludeRulesSeeded", false)
+        val seedVersion = prefs.getInt("defaultExcludeRulesSeedVersion", if (seededLegacy) 1 else 0)
+        if (seedVersion < 2) {
+            if (seedVersion == 0) {
+                softRules = softRules + SourceMergeUtils.DEFAULT_SOFT_EXTS
+                hardRules = hardRules + SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }
+            } else {
+                hardRules = hardRules + setOf(".kotlin/", "drawable-v24/", "layout/", "mipmap-anydpi-v26/")
+            }
             prefs.edit()
                 .putString("softExcludeRules", softRules.joinToString(","))
                 .putString("hardExcludeRules", hardRules.joinToString(","))
                 .putBoolean("defaultExcludeRulesSeeded", true)
+                .putInt("defaultExcludeRulesSeedVersion", 2)
                 .apply()
         }
 
