@@ -357,7 +357,7 @@ fun SettingsScreen(
     if (showImportBackupDialog) {
         AlertDialog(
             onDismissRequest = { showImportBackupDialog = false; pendingImportConfigUri = null },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFF9800)) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE53935)) },
             title = { Text("需要备份当前配置吗？") },
             text = {
                 Column {
@@ -401,8 +401,8 @@ fun SettingsScreen(
             }
         }
         AlertDialog(
-            onDismissRequest = { showImportResetConfirmDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            onDismissRequest = { /* 恢复出厂确认，需点取消或确认清空 */ },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE53935)) },
             title = { Text("确认清空数据并导入配置？") },
             text = {
                 Column {
@@ -451,13 +451,7 @@ fun SettingsScreen(
                 Icon(
                     if (allGood) Icons.Default.CheckCircle else Icons.Default.Warning,
                     contentDescription = null,
-                    tint = when {
-                        allGood -> Color(0xFF4CAF50)
-                        fullyFailed -> MaterialTheme.colorScheme.error
-                        !r.versionMatch -> Color(0xFFFF9800)
-                        hasFailure -> Color(0xFFFF9800)
-                        else -> Color(0xFF4CAF50)
-                    }
+                    tint = if (allGood) Color(0xFF4CAF50) else Color(0xFFE53935)
                 )
             },
             title = {
@@ -476,7 +470,7 @@ fun SettingsScreen(
                         Icon(
                             if (r.versionMatch) Icons.Default.CheckCircle else Icons.Default.Warning,
                             contentDescription = null,
-                            tint = if (r.versionMatch) Color(0xFF4CAF50) else Color(0xFFFF9800),
+                            tint = if (r.versionMatch) Color(0xFF4CAF50) else Color(0xFFE53935),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -533,7 +527,7 @@ fun SettingsScreen(
                                 Icon(
                                     Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = Color(0xFFFF9800),
+                                    tint = Color(0xFFE53935),
                                     modifier = Modifier.size(15.dp).padding(top = 1.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -717,7 +711,7 @@ fun SettingsScreen(
     if (showDeleteConfirmDialog && ruleToDelete != null) {
         val (rule, isHard) = ruleToDelete!!
         AlertDialog(
-            onDismissRequest = { showDeleteConfirmDialog = false },
+            onDismissRequest = { /* 删除规则确认，需点取消或确认删除 */ },
             title = { Text("确认删除") },
             text = { Text("是否删除${if (isHard) "重排除" else "软排除"}规则：\n$rule ？") },
             confirmButton = {
@@ -854,7 +848,7 @@ fun SettingsScreen(
     if (promptToDelete != null) {
         val target = promptToDelete!!
         AlertDialog(
-            onDismissRequest = { promptToDelete = null },
+            onDismissRequest = { /* 删除提示词确认，需点取消或删除 */ },
             title = { Text("删除提示词") },
             text = { Text("确定删除「${target.title}」吗？此操作不可恢复。") },
             confirmButton = {

@@ -145,7 +145,7 @@ fun AndroidAppModeDialogs(
                 Icon(
                     Icons.Default.Warning,
                     contentDescription = null,
-                    tint = Color(0xFFFF9800)
+                    tint = Color(0xFFE53935)
                 )
             },
             title = { Text("关闭前请先删除排除规则") },

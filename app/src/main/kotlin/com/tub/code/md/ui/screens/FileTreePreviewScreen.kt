@@ -178,7 +178,7 @@ fun FileTreePreviewScreen(
     if (showForceIncludeConfirm) {
         val p = pendingExport
         AlertDialog(
-            onDismissRequest = { showForceIncludeConfirm = false; pendingExport = null },
+            onDismissRequest = { /* 重要确认，需点返回修改或仍然包含并导出 */ },
             title = { Text("确认包含原始内容？") },
             text = {
                 Column {

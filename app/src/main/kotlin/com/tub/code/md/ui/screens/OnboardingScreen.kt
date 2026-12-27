@@ -129,18 +129,12 @@ fun OnboardingScreen(
         val fullyFailed = r.successItems.isEmpty() && hasFailure
         val allGood = !hasFailure && r.versionMatch && r.warningItems.isEmpty()
         AlertDialog(
-            onDismissRequest = { showImportResultDialog = false },
+            onDismissRequest = { /* 重要结果弹窗，需点确定或怎么撤销 */ },
             icon = {
                 Icon(
                     if (allGood) Icons.Default.CheckCircle else Icons.Default.Warning,
                     contentDescription = null,
-                    tint = when {
-                        allGood -> Color(0xFF4CAF50)
-                        fullyFailed -> MaterialTheme.colorScheme.error
-                        !r.versionMatch -> Color(0xFFFF9800)
-                        hasFailure -> Color(0xFFFF9800)
-                        else -> Color(0xFF4CAF50)
-                    }
+                    tint = if (allGood) Color(0xFF4CAF50) else Color(0xFFE53935)
                 )
             },
             title = {
@@ -158,7 +152,7 @@ fun OnboardingScreen(
                         Icon(
                             if (r.versionMatch) Icons.Default.CheckCircle else Icons.Default.Warning,
                             contentDescription = null,
-                            tint = if (r.versionMatch) Color(0xFF4CAF50) else Color(0xFFFF9800),
+                            tint = if (r.versionMatch) Color(0xFF4CAF50) else Color(0xFFE53935),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -213,7 +207,7 @@ fun OnboardingScreen(
                                 Icon(
                                     Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = Color(0xFFFF9800),
+                                    tint = Color(0xFFE53935),
                                     modifier = Modifier.size(15.dp).padding(top = 1.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -259,7 +253,6 @@ fun OnboardingScreen(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    showImportResultDialog = false
                     showImportHowToUndoDialog = true
                 }) { Text("怎么撤销") }
             }
@@ -511,7 +504,7 @@ fun OnboardingScreen(
                                 Icon(
                                     Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = Color(0xFFFF9800),
+                                    tint = Color(0xFFE53935),
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -536,7 +529,7 @@ fun OnboardingScreen(
                                 Icon(
                                     Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = Color(0xFFFF9800),
+                                    tint = Color(0xFFE53935),
                                     modifier = Modifier.size(14.dp).padding(top = 1.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))

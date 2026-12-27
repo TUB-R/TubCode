@@ -65,7 +65,7 @@ fun HomeScreen(
     if (showPromptWarningDialog) {
         AlertDialog(
             onDismissRequest = { showPromptWarningDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE53935)) },
             title = { Text("提示词未设置") },
             text = {
                 Text(
@@ -90,7 +90,7 @@ fun HomeScreen(
 
     if (showClearConfirmDialog) {
         AlertDialog(
-            onDismissRequest = { showClearConfirmDialog = false },
+            onDismissRequest = { /* 清空历史属于重要操作，需点取消或确认 */ },
             title = { Text("清空历史记录") },
             text = { Text("确定要清空所有历史记录吗？此操作不可恢复。") },
             confirmButton = {

@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
             if (showPermissionDialog) {
                 AlertDialog(
-                    onDismissRequest = { showPermissionDialog = false },
+                    onDismissRequest = { /* 重要错误提示，需选择确定或查看修复 */ },
                     title = { Text("创建文件失败") },
                     text = { Text("写入文件时发生错误，可能是没有授予存储权限，或系统限制了写入操作。") },
                     confirmButton = {
@@ -185,12 +185,12 @@ class MainActivity : ComponentActivity() {
             // 公告被设为“不再提醒”时，点击公告按钮先确认是否清除不再提醒并重新查看
             if (showAnnouncementConfirm) {
                 AlertDialog(
-                    onDismissRequest = { showAnnouncementConfirm = false },
+                    onDismissRequest = { /* 重要确认，需点取消或确认查看 */ },
                     icon = {
                         Icon(
                             Icons.Default.Warning,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
+                            tint = Color(0xFFE53935)
                         )
                     },
                     title = { Text("你设置了不再提醒") },
@@ -383,12 +383,12 @@ fun AppNavigation(viewModel: MainViewModel, onAnnouncementClick: () -> Unit = {}
     if (pendingBinary != null) {
         val pb = pendingBinary!!
         AlertDialog(
-            onDismissRequest = { viewModel.cancelBinaryConfirm() },
+            onDismissRequest = { /* 重要确认，需点取消或继续 */ },
             icon = {
                 Icon(
                     Icons.Default.Warning,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
+                    tint = Color(0xFFE53935)
                 )
             },
             title = { Text("发现疑似二进制文件") },
