@@ -126,11 +126,9 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
 
         Text("内容预览", color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
 
-        // Bug 7：按 KB 截断（与设置里「文件大小上限 (KB)」同单位）
-        // 用 UTF-8 codePoint 边界安全推进，不会切断中文 / emoji
-        val previewLimitKb = 300
-        val previewLimitBytes = previewLimitKb * 1024
-        val (previewText, isTooLarge) = truncateByUtf8Bytes(result.fullText, previewLimitBytes)
+        // 预览最多显示前 5000 个字符，按 codePoint 安全截断，不会切断中文 / emoji
+        val previewCharLimit = 5000
+        val (previewText, isTooLarge) = truncateByChars(result.fullText, previewCharLimit)
 
         Box(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
@@ -144,7 +142,7 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Box(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f), RoundedCornerShape(8.dp)).padding(12.dp)) {
                         Text(
-                            "内容过长，超出 ${previewLimitKb}KB 预览限制。为保证流畅度已自动截断。完整内容请点击上方『复制内容』或『分享文件』查看。",
+                            "内容过长，仅预览前 ${previewCharLimit} 个字符。完整内容请点击上方『复制内容』或『分享文件』查看。",
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
@@ -158,32 +156,20 @@ fun ResultScreen(result: ExportResult, onBack: () -> Unit) {
 }
 
 /**
- * 按 UTF-8 字节数安全截断。
- *
- * - 单位是 KB（与 Settings 里的「文件大小上限」一致）
- * - 以 codePoint 为最小推进单位，避免切断中文（3 字节）或 emoji（4 字节 / 代理对）
- * - 返回 (截断后文本, 是否发生截断)
+ * 按字符数安全截断（以 codePoint 为单位，避免切断中文 / emoji）。
+ * 返回 (截断后文本, 是否发生截断)
  */
-private fun truncateByUtf8Bytes(text: String, maxBytes: Int): Pair<String, Boolean> {
-    if (text.isEmpty()) return text to false
-    var byteCount = 0
+private fun truncateByChars(text: String, maxChars: Int): Pair<String, Boolean> {
+    if (maxChars <= 0) return "" to text.isNotEmpty()
+    if (text.length <= maxChars) return text to false
     var i = 0
-    while (i < text.length) {
+    var count = 0
+    while (i < text.length && count < maxChars) {
         val cp = text.codePointAt(i)
-        val charCount = Character.charCount(cp)
-        val utf8Len = when {
-            cp < 0x80 -> 1
-            cp < 0x800 -> 2
-            cp < 0x10000 -> 3
-            else -> 4
-        }
-        if (byteCount + utf8Len > maxBytes) {
-            return text.substring(0, i) to true
-        }
-        byteCount += utf8Len
-        i += charCount
+        i += Character.charCount(cp)
+        count++
     }
-    return text to false
+    return text.substring(0, i) to true
 }
 
 @Composable
