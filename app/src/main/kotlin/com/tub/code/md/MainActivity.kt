@@ -127,9 +127,11 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf<com.tub.code.md.utils.RemotePopup.Popup?>(null)
             }
             val popupScope = rememberCoroutineScope()
-            val openAnnouncement: () -> Unit = {
+            var showAnnouncementConfirm by remember { mutableStateOf(false) }
+            // 统一走原来的 fetch 逻辑（含 enabled、不再提醒指纹校验及内容更新清理逻辑）
+            val fetchPopupOnce: () -> Unit = {
                 popupScope.launch {
-                    when (val result = com.tub.code.md.utils.RemotePopup.fetchManual(context)) {
+                    when (val result = com.tub.code.md.utils.RemotePopup.fetch(context)) {
                         is com.tub.code.md.utils.RemotePopup.FetchResult.Show -> {
                             if (result.popup.toast.isNotBlank()) {
                                 android.widget.Toast.makeText(
@@ -139,14 +141,19 @@ class MainActivity : ComponentActivity() {
                             remotePopup = result.popup
                         }
                         is com.tub.code.md.utils.RemotePopup.FetchResult.Skip -> {
-                            android.widget.Toast.makeText(
-                                context, result.message, android.widget.Toast.LENGTH_SHORT
-                            ).show()
+                            if (result.message == "不再提醒-弹窗未变动") {
+                                showAnnouncementConfirm = true
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context, result.message, android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                         com.tub.code.md.utils.RemotePopup.FetchResult.Silent -> {}
                     }
                 }
             }
+            val openAnnouncement: () -> Unit = { fetchPopupOnce() }
 
             // 启动时拉一次云端 popup.json：Show 就弹；Skip 用 Toast 小提示（失败 / 云端关闭 / 已不再提醒）
             LaunchedEffect(Unit) {
@@ -168,6 +175,25 @@ class MainActivity : ComponentActivity() {
                         // 云端主动关闭：不弹也不提示
                     }
                 }
+            }
+
+            // 公告被设为“不再提醒”时，点击公告按钮先确认是否清除不再提醒并重新查看
+            if (showAnnouncementConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showAnnouncementConfirm = false },
+                    title = { Text("查看公告") },
+                    text = { Text("当前公告已设为「不再提醒」。\n\n确认查看将清除「不再提醒」状态，并显示这条公告；取消则保持不再提醒。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showAnnouncementConfirm = false
+                            com.tub.code.md.utils.RemotePopup.clearDismissed(context)
+                            fetchPopupOnce()
+                        }) { Text("确认查看") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showAnnouncementConfirm = false }) { Text("取消") }
+                    }
+                )
             }
 
             // 标题、正文、按钮文案与按钮动作全部由云端 popup.json 控制
