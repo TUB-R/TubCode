@@ -157,7 +157,7 @@ fun SettingsScreen(
                         val contentText = "【TUB_Code 应用反馈】\n\n" +
                             "反馈内容：\n" + feedbackContent.trim() + "\n\n" +
                             "反馈人邮箱：" + emailText + "\n" +
-                            "应用版本：TUB_Code v3.9.4"
+                            "应用版本：TUB_Code v" + appVersionName(fbCtx)
                         val url = "https://tubr.uuk.pp.ua/services/mail/?" +
                             "subject=" + android.net.Uri.encode("TUB_Code 应用反馈") +
                             "&content=" + android.net.Uri.encode(contentText) +
@@ -1702,7 +1702,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                         OutlinedButton(
                             onClick = {
                                 val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(java.util.Date())
-                                exportConfigLauncher.launch("TUB_GD_Config_$ts.json")
+                                exportConfigLauncher.launch("TUB_Code_Config_$ts.json")
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
@@ -1733,15 +1733,16 @@ if (settings.exportMode != "FULL_EXPORT") {
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL) {
-                        value = loadUrlBitmap(context.applicationContext, ABOUT_BANNER_URL)
+                    val appVersion = remember { appVersionName(context) }
+                    val banner by produceState<ImageBitmap?>(initialValue = null, ABOUT_BANNER_URL_FILE_PROXY) {
+                        value = loadUrlBitmap(context.applicationContext, ABOUT_BANNER_URL_FALLBACK)
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(260.dp).clickable {
                         try {
                             context.startActivity(
                                 android.content.Intent(
                                     android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse("https://github.com/TUB-R/TUB_GD")
+                                    android.net.Uri.parse("https://github.com/TUB-R/TubCode")
                                 )
                             )
                         } catch (e: Exception) { }
@@ -1769,7 +1770,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                                                 context.startActivity(
                                                     android.content.Intent(
                                                         android.content.Intent.ACTION_VIEW,
-                                                        android.net.Uri.parse("https://github.com/TUB-R/TUB_GD")
+                                                        android.net.Uri.parse("https://github.com/TUB-R/TubCode")
                                                     )
                                                 )
                                             } catch (e: Exception) { }
@@ -1788,7 +1789,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text("TUB_Code_md", color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
-                                        Text("v3.9.4", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)
+                                        Text(if (appVersion.isBlank()) "" else "v$appVersion", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)
                                     }
                                 }
                             }
@@ -1818,7 +1819,7 @@ if (settings.exportMode != "FULL_EXPORT") {
                                             context.startActivity(
                                                 android.content.Intent(
                                                     android.content.Intent.ACTION_VIEW,
-                                                    android.net.Uri.parse("https://github.com/TUB-R/TUB_GD")
+                                                    android.net.Uri.parse("https://github.com/TUB-R/TubCode")
                                                 )
                                             )
                                         } catch (e: Exception) { }
@@ -1892,11 +1893,21 @@ private fun BuiltinRulesToggleChip(expanded: Boolean, text: String, isHard: Bool
     )
 }
 
-// 关于卡片里的横幅图片（图床直链），留空则不显示
-private const val ABOUT_BANNER_URL = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
+// 关于卡片里的横幅图片：链接放在仓库根目录 about_banner.txt（文件里只有链接），
+// 先走 gh-proxy 拉取一次，失败再直连 GitHub raw 一次；两个都失败用兜底直链
+private const val ABOUT_BANNER_URL_FILE_RAW = "https://raw.githubusercontent.com/TUB-R/TubCode/main/about_banner.txt"
+private const val ABOUT_BANNER_URL_FILE_PROXY = "https://gh-proxy.org/$ABOUT_BANNER_URL_FILE_RAW"
+private const val ABOUT_BANNER_URL_FALLBACK = "https://pic1.imgdb.cn/i/035Lt4txK9lyjDioVnhAhR.jpg"
 
-private suspend fun loadUrlBitmap(context: android.content.Context, url: String): ImageBitmap? {
-    if (url.isBlank()) return null
+private fun appVersionName(context: android.content.Context): String {
+    return try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+    } catch (e: Exception) {
+        ""
+    }
+}
+
+private suspend fun loadUrlBitmap(context: android.content.Context, fallbackUrl: String): ImageBitmap? {
     return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         fun decode(bytes: ByteArray): ImageBitmap? {
             val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -1923,6 +1934,23 @@ private suspend fun loadUrlBitmap(context: android.content.Context, url: String)
             return fixed.asImageBitmap()
         }
 
+        // 只请求一次，不重试
+        fun httpGetOnce(url: String): ByteArray? {
+            var conn: java.net.HttpURLConnection? = null
+            return try {
+                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    instanceFollowRedirects = true
+                }
+                if (conn.responseCode != 200) null else conn.inputStream.use { it.readBytes() }
+            } catch (e: Exception) {
+                null
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+
         val cacheDir = context.cacheDir
         val cacheFile = java.io.File(cacheDir, "about_banner_cache.img")
         val dateFile = java.io.File(cacheDir, "about_banner_cache.date")
@@ -1935,28 +1963,31 @@ private suspend fun loadUrlBitmap(context: android.content.Context, url: String)
             if (cachedBitmap != null) return@withContext cachedBitmap
         }
 
-        var conn: java.net.HttpURLConnection? = null
-        try {
-            conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                instanceFollowRedirects = true
+        fun fetchBannerUrl(url: String): String? {
+            val bytes = httpGetOnce(url) ?: return null
+            val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
+            return text.takeIf {
+                (it.startsWith("https://") || it.startsWith("http://")) && it.length < 500 && !it.contains('\n')
             }
-            if (conn.responseCode != 200) throw IllegalStateException("http ${conn.responseCode}")
-            val bytes = conn.inputStream.use { it.readBytes() }
-            val bmp = decode(bytes) ?: throw IllegalStateException("decode failed")
+        }
+
+        // 优先 gh-proxy，失败换 GitHub raw，都失败用兜底直链
+        val bannerUrl = fetchBannerUrl(ABOUT_BANNER_URL_FILE_PROXY)
+            ?: fetchBannerUrl(ABOUT_BANNER_URL_FILE_RAW)
+            ?: fallbackUrl
+        val bytes = httpGetOnce(bannerUrl)
+        val bmp = bytes?.let { decode(it) }
+        if (bmp != null) {
             runCatching {
                 cacheFile.writeBytes(bytes)
                 dateFile.writeText(today)
             }
-            bmp
-        } catch (e: Exception) {
-            // 网络失败时，若有旧缓存先兜底显示
-            val oldBytes = if (cacheFile.exists()) runCatching { cacheFile.readBytes() }.getOrNull() else null
-            oldBytes?.let { decode(it) }
-        } finally {
-            runCatching { conn?.disconnect() }
+            return@withContext bmp
         }
+
+        // 网络失败时，若有旧缓存先兜底显示
+        val oldBytes = if (cacheFile.exists()) runCatching { cacheFile.readBytes() }.getOrNull() else null
+        oldBytes?.let { decode(it) }
     }
 }
 

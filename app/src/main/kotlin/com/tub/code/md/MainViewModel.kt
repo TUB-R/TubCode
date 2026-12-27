@@ -627,8 +627,8 @@ class MainViewModel : ViewModel() {
                         sourceFiles = files
                     )
                 } else {
-                    saveResult(context, "MultiFiles", scanResult.content, scanResult.godotVersion)
-                    clearPendingMultiFiles()
+                    val saved = saveResult(context, "MultiFiles", scanResult.content, scanResult.godotVersion)
+                    if (saved) clearPendingMultiFiles()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -675,19 +675,8 @@ class MainViewModel : ViewModel() {
             false
         } catch (e: Exception) {
             e.printStackTrace()
-            val msg = e.message ?: "未知错误"
-            val friendly = when {
-                msg.contains("ENAMETOOLONG", ignoreCase = true) || msg.contains("File name too long", ignoreCase = true) ->
-                    "文件名过长，请缩短项目名后重试"
-                msg.contains("No space left", ignoreCase = true) || msg.contains("ENOSPC", ignoreCase = true) ->
-                    "磁盘空间不足，请清理后重试"
-                msg.contains("Read-only", ignoreCase = true) || msg.contains("EROFS", ignoreCase = true) ->
-                    "目标目录为只读，请更换导出路径"
-                msg.contains("Permission denied", ignoreCase = true) || msg.contains("EACCES", ignoreCase = true) ->
-                    "写入被系统拒绝，可能缺少存储权限，可前往「修复」页面切换为应用内部存储"
-                else -> "写入失败：$msg"
-            }
-            errorMessage.emit(friendly)
+            // 保存失败统一走「创建文件失败」弹窗（可跳转权限修复页），与旧版一致
+            showPermissionError.emit(Unit)
             false
         }
     }
