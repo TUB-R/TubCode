@@ -100,6 +100,12 @@ class MainViewModel : ViewModel() {
         val ANDROID_HARD_EXCLUDE_RULES = setOf(
             ".kotlin/", "drawable-v24/", "layout/", "mipmap-anydpi-v26/"
         )
+
+        // 首次进入 App 的默认配置（含内置默认软/硬排除规则），也是配置项无效时的回退值
+        fun defaultSettings(): AppSettings = AppSettings(
+            softExcludeRules = SourceMergeUtils.DEFAULT_SOFT_EXTS,
+            hardExcludeRules = SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }.toSet()
+        )
     }
 
     private lateinit var prefs: SharedPreferences
@@ -809,12 +815,7 @@ class MainViewModel : ViewModel() {
                 clearDirectoryContents(appContext.externalCacheDir)
             }
             viewModelScope.launch(Dispatchers.Main) {
-                val defaultSoft = SourceMergeUtils.DEFAULT_SOFT_EXTS
-                val defaultHard = SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }.toSet()
-                settings.value = AppSettings(
-                    softExcludeRules = defaultSoft,
-                    hardExcludeRules = defaultHard
-                )
+                settings.value = defaultSettings()
                 // 写回默认设置，并标记内置默认规则已初始化，防止下次启动 init 时再次补齐默认规则覆盖导入结果
                 updateSettings { it }
                 if (::prefs.isInitialized) {
@@ -1053,15 +1054,48 @@ class MainViewModel : ViewModel() {
                             failedItems.add("${typeErrors.size} 个字段类型错误：${typeErrors.joinToString(", ")}")
                         }
 
-                        fun parseSet(key: String, fallback: Set<String>): Set<String> {
-                            val arr = sJson.optJSONArray(key) ?: return fallback
+                        val def = defaultSettings()
+                        val fallbackFields = mutableListOf<String>()
+
+                        fun parseSetOrDefault(key: String, default: Set<String>): Set<String> {
+                            if (!sJson.has(key) || sJson.isNull(key)) return default
+                            val arr = sJson.optJSONArray(key)
+                            if (arr == null) {
+                                fallbackFields.add(key)
+                                return default
+                            }
                             val set = mutableSetOf<String>()
                             for (i in 0 until arr.length()) {
                                 arr.optString(i, "").split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }.forEach { set.add(it) }
                             }
                             return set
                         }
-                        val cur = settings.value
+
+                        fun strictInt(key: String, default: Int, valid: (Int) -> Boolean): Int {
+                            if (!sJson.has(key) || sJson.isNull(key)) return default
+                            val v = sJson.opt(key)
+                            val n = (v as? Number)?.toInt()
+                            if (n != null && valid(n)) return n
+                            fallbackFields.add(key)
+                            return default
+                        }
+
+                        fun strictString(key: String, default: String, valid: (String) -> Boolean = { true }): String {
+                            if (!sJson.has(key) || sJson.isNull(key)) return default
+                            val v = sJson.opt(key)
+                            if (v is String && valid(v)) return v
+                            fallbackFields.add(key)
+                            return default
+                        }
+
+                        fun strictBoolean(key: String, default: Boolean): Boolean {
+                            if (!sJson.has(key) || sJson.isNull(key)) return default
+                            val v = sJson.opt(key)
+                            if (v is Boolean) return v
+                            fallbackFields.add(key)
+                            return default
+                        }
+
                         val promptsArr = sJson.optJSONArray("customPrompts")
                         val hasPromptsArray = sJson.has("customPrompts") && promptsArr != null
                         customPromptsTotalCount = if (hasPromptsArray) promptsArr!!.length() else 0
@@ -1088,7 +1122,7 @@ class MainViewModel : ViewModel() {
                         }
 
                         // 提示词模式兼容：旧版 TUB_STYLE → TUB_GD；已停用的 APP_TUB/TUB_APP/GENERAL/ADVANCED → TUB_PY
-                        val rawPromptMode = sJson.optString("promptMode", cur.promptMode)
+                        val rawPromptMode = strictString("promptMode", def.promptMode)
                         val mappedPromptModeBase = when (rawPromptMode) {
                             "TUB_STYLE" -> "TUB_GD"
                             "APP_TUB", "TUB_APP", "GENERAL", "ADVANCED" -> "TUB_PY"
@@ -1097,48 +1131,56 @@ class MainViewModel : ViewModel() {
                         if (mappedPromptModeBase != rawPromptMode) {
                             warningItems.add("提示词模式已自动兼容：$rawPromptMode → $mappedPromptModeBase")
                         }
-                        // 没有当前选中的自定义提示词：清掉选中 ID，CUSTOM 模式回退到 TUB_PY
-                        val mappedPromptMode = if (mappedPromptModeBase == "CUSTOM" && importedSelectedId.isEmpty()) {
-                            warningItems.add("没有可用的自定义提示词，已自动切换为 TUB_PY")
-                            "TUB_PY"
-                        } else mappedPromptModeBase
+                        val mappedPromptMode = when {
+                            mappedPromptModeBase == "CUSTOM" && importedSelectedId.isEmpty() -> {
+                                warningItems.add("没有可用的自定义提示词，已自动切换为 TUB_PY")
+                                "TUB_PY"
+                            }
+                            mappedPromptModeBase in setOf("NONE", "TUB_GD", "TUB_PY", "CUSTOM") -> mappedPromptModeBase
+                            else -> {
+                                if (sJson.has("promptMode")) fallbackFields.add("promptMode")
+                                def.promptMode
+                            }
+                        }
 
                         // 排除规则兼容：config version < 2 的旧备份里只有用户规则，内置默认规则以前靠代码隐式生效，
-                        // 导入时自动补齐内置默认软/硬排除，保证旧备份行为和当时一致；新备份（version 2）原样还原（包含用户删除内置规则后的状态）。
+                        // 导入时自动补齐内置默认软/硬排除；新备份（version 2）原样还原（包含用户删除内置规则后的状态）。
                         val configFormatVersion = root.optInt("version", 1)
                         val isLegacyRulesConfig = configFormatVersion < 2
-                        val importedSoftRaw = parseSet("softExcludeRules", cur.softExcludeRules)
-                        val importedHardRaw = parseSet("hardExcludeRules", cur.hardExcludeRules)
-                        val builtinSoftDefaults = SourceMergeUtils.DEFAULT_SOFT_EXTS
-                        val builtinHardDefaults = SourceMergeUtils.DEFAULT_HARD_DIRS.map { "$it/" }.toSet()
-                        val appliedSoftRules = if (isLegacyRulesConfig) importedSoftRaw + builtinSoftDefaults else importedSoftRaw
-                        val appliedHardRules = if (isLegacyRulesConfig) importedHardRaw + builtinHardDefaults else importedHardRaw
+                        val importedSoftRaw = parseSetOrDefault("softExcludeRules", def.softExcludeRules)
+                        val importedHardRaw = parseSetOrDefault("hardExcludeRules", def.hardExcludeRules)
+                        val appliedSoftRules = if (isLegacyRulesConfig) importedSoftRaw + def.softExcludeRules else importedSoftRaw
+                        val appliedHardRules = if (isLegacyRulesConfig) importedHardRaw + def.hardExcludeRules else importedHardRaw
                         if (isLegacyRulesConfig) {
                             val addedSoft = (appliedSoftRules - importedSoftRaw).size
                             val addedHard = (appliedHardRules - importedHardRaw).size
                             warningItems.add("旧版本配置已自动补齐内置默认排除规则（软排除 $addedSoft 项、重排除 $addedHard 项）")
                         }
 
-                        val newSettings = cur.copy(
-                            themeMode = sJson.optInt("themeMode", cur.themeMode),
-                            outputPath = sJson.optString("outputPath", cur.outputPath),
-                            format = sJson.optString("format", cur.format),
-                            exportMode = sJson.optString("exportMode", cur.exportMode),
+                        // 无效或缺失的配置项统一回退到默认配置值（首次进入 App 的配置）
+                        val newSettings = def.copy(
+                            themeMode = strictInt("themeMode", def.themeMode) { it in 0..2 },
+                            outputPath = strictString("outputPath", def.outputPath) { it.isNotBlank() },
+                            format = strictString("format", def.format) { it in setOf("TXT", "MARKDOWN", "XML") },
+                            exportMode = strictString("exportMode", def.exportMode) { it in setOf("DIR_ONLY", "PROJECT_CONFIG", "FULL_EXPORT") },
                             promptMode = mappedPromptMode,
-                            customPromptPath = sJson.optString("customPromptPath", cur.customPromptPath),
+                            customPromptPath = strictString("customPromptPath", def.customPromptPath),
                             softExcludeRules = appliedSoftRules,
                             hardExcludeRules = appliedHardRules,
-                            maxFileSizeKb = sJson.optInt("maxFileSizeKb", cur.maxFileSizeKb),
-                            maxHistoryCount = sJson.optInt("maxHistoryCount", cur.maxHistoryCount),
-                            showGlobalFileSize = sJson.optBoolean("showGlobalFileSize", cur.showGlobalFileSize),
+                            maxFileSizeKb = strictInt("maxFileSizeKb", def.maxFileSizeKb) { it > 0 },
+                            maxHistoryCount = strictInt("maxHistoryCount", def.maxHistoryCount) { it > 0 },
+                            showGlobalFileSize = strictBoolean("showGlobalFileSize", def.showGlobalFileSize),
                             customPrompts = importedPrompts,
                             selectedCustomPromptId = importedSelectedId,
-                            androidAppMode = sJson.optBoolean("androidAppMode", cur.androidAppMode),
-                            preferredMode = sJson.optString("preferredMode", cur.preferredMode),
-                            configPlatform = sJson.optString("configPlatform", cur.configPlatform),
-                            fileTreePreviewMode = sJson.optString("fileTreePreviewMode", cur.fileTreePreviewMode),
-                explorePrompt = sJson.optBoolean("explorePrompt", cur.explorePrompt)
+                            androidAppMode = strictBoolean("androidAppMode", def.androidAppMode),
+                            preferredMode = strictString("preferredMode", def.preferredMode) { it.isNotBlank() },
+                            configPlatform = strictString("configPlatform", def.configPlatform) { it in setOf("GODOT", "APP") },
+                            fileTreePreviewMode = strictString("fileTreePreviewMode", def.fileTreePreviewMode) { it in setOf("ON", "ASK", "OFF") },
+                            explorePrompt = strictBoolean("explorePrompt", def.explorePrompt)
                         )
+                        if (fallbackFields.isNotEmpty()) {
+                            warningItems.add("以下配置项无效，已使用默认配置值：${fallbackFields.distinct().joinToString(", ")}")
+                        }
                         if (deferApply) {
                             settings.value = newSettings.let { s ->
                                 if (s.androidAppMode && s.hardExcludeRules.intersect(ANDROID_HARD_EXCLUDE_RULES).isEmpty()) {
@@ -1169,10 +1211,10 @@ class MainViewModel : ViewModel() {
                         }
                         val missingPromptKeys = listOf("customPrompts", "selectedCustomPromptId").filter { !sJson.has(it) }
                         if (missingCore.isNotEmpty()) {
-                            warningItems.add("配置文件缺少核心设置项（${missingCore.joinToString(", ")}），已沿用当前设置")
+                            warningItems.add("配置文件缺少核心设置项（${missingCore.joinToString(", ")}），已使用默认配置值")
                         }
                         if (missingOptional.isNotEmpty()) {
-                            warningItems.add("配置文件缺少部分设置项（${missingOptional.joinToString(", ")}），已沿用当前设置")
+                            warningItems.add("配置文件缺少部分设置项（${missingOptional.joinToString(", ")}），已使用默认配置值")
                         }
                         if (missingPromptKeys.isNotEmpty()) {
                             warningItems.add("配置文件缺少 ${missingPromptKeys.joinToString(", ")}，已按空提示词默认占位处理")
@@ -1576,8 +1618,7 @@ class MainViewModel : ViewModel() {
             val base = s.copy(
                 outputPath = path,
                 preferredMode = preferredMode,
-                onboardingCompleted = true,
-                hardExcludeRules = s.hardExcludeRules + ANDROID_HARD_EXCLUDE_RULES
+                onboardingCompleted = true
             )
             if (keepImportedPromptMode) {
                 base
